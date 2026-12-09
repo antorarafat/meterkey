@@ -141,6 +141,8 @@ button { color: inherit; }
 .button.secondary:hover { background: var(--surface-subtle); }
 .button.ghost { border-color: var(--border); background: #fff; color: #404040; }
 .button.ghost:hover { background: var(--surface-subtle); }
+.button.sign-out-button { border-color: #fecaca; color: var(--red); }
+.button.sign-out-button:hover { border-color: #fca5a5; background: #fef2f2; color: #b91c1c; }
 .button.small { min-height: 34px; padding: 0 12px; font-size: 11px; }
 .button.full { width: 100%; margin-top: 3px; }
 .form-error { min-height: 18px; color: var(--red); font-size: 12px; }
@@ -166,20 +168,6 @@ button { color: inherit; }
   border-bottom: 1px solid var(--border);
 }
 .topbar-right { display: flex; align-items: center; gap: 15px; }
-.connection {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  border: 1px solid var(--green-border);
-  border-radius: 20px;
-  background: var(--green-soft);
-  color: var(--green);
-  font-size: 11px;
-  font-weight: 550;
-}
-.connection .status-dot { width: 6px; height: 6px; }
-.signed-email { max-width: 200px; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .page-heading {
   display: flex;
   align-items: flex-end;
@@ -400,8 +388,6 @@ button { color: inherit; }
   .login-card h1 { font-size: 27px; }
   .topbar { height: 60px; }
   .topbar-right { gap: 8px; }
-  .connection { display: none; }
-  .signed-email { max-width: 120px; font-size: 9px; }
   .page-heading { align-items: flex-start; flex-direction: column; padding: 25px 0 18px; }
   .page-heading h1 { font-size: 27px; }
   .page-heading .button { width: 100%; }
@@ -420,7 +406,6 @@ button { color: inherit; }
   .budget-controls { grid-template-columns: 1fr; }
   .dialog-card { padding: 19px; }
   .connect-dialog-card { padding: 17px; }
-  .signed-email { display: none; }
   .connect-dialog-bottom { align-items: flex-start; flex-direction: column; }
   .connect-dialog-bottom .button { align-self: flex-end; }
   .connect-value { gap: 8px; padding: 9px; }

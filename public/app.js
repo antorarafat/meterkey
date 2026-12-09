@@ -104,7 +104,6 @@ async function boot() {
 
 async function enterDashboard(email) {
   session.email = email;
-  document.querySelector("#signed-in-email").textContent = email;
   loginView.classList.add("hidden");
   dashboardView.classList.remove("hidden");
   await refreshDashboard();
