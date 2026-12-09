@@ -12,6 +12,8 @@ export default {
     try {
       if (url.pathname === "/health") {
         response = json({ ok: true, service: "openai-usage-gateway" });
+      } else if (url.pathname === "/api/config" && request.method === "GET") {
+        response = json({ time_zone: env.APP_TIMEZONE || "Asia/Dhaka" });
       } else if (url.pathname.startsWith("/api/")) {
         response = await routeAdmin(request, env, url);
       } else if (url.pathname === "/mcp") {
@@ -376,7 +378,7 @@ async function authenticateGatewayKey(request, env) {
     return { error: "Invalid API key.", status: 401 };
   }
   if (row.status !== "active") return { error: "This API key is paused or archived.", status: 403 };
-  if (row.expires_on && row.expires_on < new Date().toISOString().slice(0, 10)) {
+  if (row.expires_on && row.expires_on < dateInTimeZone(new Date(), appTimeZone(env))) {
     return { error: "This API key has expired.", status: 403 };
   }
   return { row };
@@ -632,7 +634,7 @@ async function updateKey(request, env, id) {
   if (body.value.budget_usd !== undefined) {
     const budget = body.value.budget_usd === null ? null : Number(body.value.budget_usd);
     const periodChanged = body.value.budget_period !== undefined && body.value.budget_period !== current.budget_period;
-    const currentStart = periodStartISO(current.budget_period, new Date());
+    const currentStart = periodStartISO(current.budget_period, new Date(), appTimeZone(env));
     const currentPeriodIsFresh = current.budget_period_started_at === currentStart;
     const minimum = periodChanged
       ? Number(current.reserved_usd || 0)
@@ -656,7 +658,7 @@ async function updateKey(request, env, id) {
       patch.budget_period = period;
       patch.period_spent_usd = 0;
       patch.period_reserved_usd = Number(current.reserved_usd || 0);
-      patch.budget_period_started_at = periodStartISO(period, new Date());
+      patch.budget_period_started_at = periodStartISO(period, new Date(), appTimeZone(env));
     }
   }
   if (body.value.expires_on !== undefined) {
@@ -707,7 +709,7 @@ async function overview(env) {
   const events = await eventsResponse.json();
   const daily = new Map();
   for (const event of events) {
-    const day = event.created_at.slice(0, 10);
+    const day = dateInTimeZone(new Date(event.created_at), appTimeZone(env));
     const current = daily.get(day) || { day, requests: 0, cost_usd: 0, tokens: 0 };
     current.requests += 1;
     current.cost_usd += Number(event.cost_usd);
@@ -764,16 +766,53 @@ function normalizeExpiry(value) {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
 }
 
-function periodStartISO(period, now) {
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth();
-  const day = now.getUTCDate();
-  if (period === "daily") return new Date(Date.UTC(year, month, day)).toISOString();
+function appTimeZone(env) {
+  return env.APP_TIMEZONE || "Asia/Dhaka";
+}
+
+function dateInTimeZone(date, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function periodStartISO(period, now, timeZone) {
+  const [year, month, day] = dateInTimeZone(now, timeZone).split("-").map(Number);
+  let monthIndex = month - 1;
+  let startDay = day;
   if (period === "weekly") {
-    const mondayOffset = (now.getUTCDay() + 6) % 7;
-    return new Date(Date.UTC(year, month, day - mondayOffset)).toISOString();
+    const mondayOffset = (new Date(Date.UTC(year, monthIndex, day)).getUTCDay() + 6) % 7;
+    startDay -= mondayOffset;
+  } else if (period === "monthly") {
+    startDay = 1;
   }
-  return new Date(Date.UTC(year, month, 1)).toISOString();
+  return zonedMidnightISO(year, monthIndex, startDay, timeZone);
+}
+
+function zonedMidnightISO(year, monthIndex, day, timeZone) {
+  const target = Date.UTC(year, monthIndex, day);
+  let instant = target;
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(instant)).map(({ type, value }) => [type, value]));
+    const represented = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second));
+    instant += target - represented;
+  }
+  return new Date(instant).toISOString();
 }
 
 async function modelsArePriced(env, models) {

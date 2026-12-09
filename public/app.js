@@ -3,6 +3,13 @@ const session = {
   refreshToken: sessionStorage.getItem("meterkey.refresh") || "",
   email: "",
 };
+let appTimeZone = "Asia/Dhaka";
+const timezoneReady = fetch("/api/config")
+  .then((response) => response.ok ? response.json() : null)
+  .then((config) => {
+    if (config?.time_zone) appTimeZone = config.time_zone;
+  })
+  .catch(() => {});
 
 const state = { keys: [], events: [], daily: [], models: [], modelLoadError: false, summary: {}, filter: "all", connectTab: "app", connectionSecret: "", connectionModels: [] };
 let connectionModelTimer;
@@ -110,6 +117,7 @@ document.querySelector("#keys-body").addEventListener("click", onKeyAction);
 document.querySelector("#key-form").addEventListener("submit", saveKey);
 
 async function boot() {
+  await timezoneReady;
   if (!session.accessToken) return showLogin();
   try {
     const result = await request("/api/auth/session");
@@ -121,6 +129,7 @@ async function boot() {
 }
 
 async function enterDashboard(email) {
+  await timezoneReady;
   session.email = email;
   loginView.classList.add("hidden");
   dashboardView.classList.remove("hidden");
@@ -360,7 +369,7 @@ function renderKeys() {
     return;
   }
   body.innerHTML = all.map((key) => {
-    const periodIsCurrent = key.budget_period_started_at === periodStartISO(key.budget_period, new Date());
+    const periodIsCurrent = key.budget_period_started_at === periodStartISO(key.budget_period, new Date(), appTimeZone);
     const spent = periodIsCurrent ? Number(key.period_spent_usd || 0) : 0;
     const reserved = periodIsCurrent ? Number(key.period_reserved_usd || 0) : 0;
     const budget = key.budget_usd === null ? null : Number(key.budget_usd);
@@ -368,7 +377,7 @@ function renderKeys() {
     const progressClass = percent >= 90 ? "danger" : percent >= 70 ? "warn" : "";
     const models = (key.allowed_models || []).slice(0, 2).map((model) => `<span class="chip">${escapeHtml(model)}</span>`).join("");
     const more = (key.allowed_models || []).length > 2 ? `<span class="chip more-chip">+${key.allowed_models.length - 2}</span>` : "";
-    const expired = Boolean(key.expires_on && key.expires_on < new Date().toISOString().slice(0, 10));
+    const expired = Boolean(key.expires_on && key.expires_on < dateInTimeZone(new Date(), appTimeZone));
     const statusName = expired ? "expired" : key.status;
     const status = `<span class="status-badge ${escapeHtml(statusName)}">${escapeHtml(statusName)}</span>`;
     const primaryAction = key.status === "active"
@@ -381,7 +390,7 @@ function renderKeys() {
       <td><span class="key-name">${escapeHtml(key.name)}</span><span class="key-prefix">${escapeHtml(key.key_prefix)}…</span></td>
       <td><div class="model-chips">${models}${more}</div></td>
       <td class="spend-cell"><div class="spend-numbers"><span>${money(spent)}</span><span>/ ${budget === null ? "Unlimited" : `${money(budget)} / ${periodName(key.budget_period)}`}</span></div>${budget === null ? "" : `<div class="progress-track"><div class="progress-fill ${progressClass}" style="width:${percent}%"></div></div>`}</td>
-      <td class="last-used"><span>${key.last_used_at ? escapeHtml(relativeTime(key.last_used_at)) : "Never"}</span>${key.expires_on ? `<span class="key-expiry${expired ? " expired" : ""}">${expired ? "Expired" : "Expires"} ${escapeHtml(key.expires_on)}</span>` : ""}</td>
+      <td class="last-used"><span${key.last_used_at ? ` title="${escapeHtml(formatDateTime(key.last_used_at))}"` : ""}>${key.last_used_at ? escapeHtml(relativeTime(key.last_used_at)) : "Never"}</span>${key.expires_on ? `<span class="key-expiry${expired ? " expired" : ""}">${expired ? "Expired" : "Expires"} ${escapeHtml(key.expires_on)}</span>` : ""}</td>
       <td>${status}</td>
       <td><div class="key-actions"><button class="action-button" data-action="edit" data-id="${key.id}">Edit</button>${primaryAction}${archive}</div></td>
     </tr>`;
@@ -397,7 +406,7 @@ function renderActivity() {
   table.classList.toggle("hidden", latest.length === 0);
   const keys = new Map(state.keys.map((key) => [key.id, key.name]));
   body.innerHTML = latest.map((event) => `<tr>
-    <td>${escapeHtml(relativeTime(event.created_at))}</td>
+    <td title="${escapeHtml(formatDateTime(event.created_at))}">${escapeHtml(relativeTime(event.created_at))}</td>
     <td class="event-key">${escapeHtml(keys.get(event.key_id) || "Archived key")}</td>
     <td class="event-model">${escapeHtml(event.model)}</td>
     <td>${number(event.input_tokens)}</td>
@@ -407,10 +416,10 @@ function renderActivity() {
 }
 
 function renderChart() {
-  const today = new Date();
+  const [year, month, day] = dateInTimeZone(new Date(), appTimeZone).split("-").map(Number);
   const days = [];
   for (let i = 13; i >= 0; i -= 1) {
-    const date = new Date(today.getTime() - i * 24 * 60 * 60 * 1000);
+    const date = new Date(Date.UTC(year, month - 1, day - i));
     days.push(date.toISOString().slice(0, 10));
   }
   const totals = new Map(state.daily.map((item) => [item.day, Number(item.cost_usd || 0)]));
@@ -660,13 +669,49 @@ function periodName(period) {
   return ({ daily: "day", weekly: "week", monthly: "month" })[period] || "month";
 }
 
-function periodStartISO(period, now) {
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth();
-  const day = now.getUTCDate();
-  if (period === "daily") return new Date(Date.UTC(year, month, day)).toISOString();
-  if (period === "weekly") return new Date(Date.UTC(year, month, day - ((now.getUTCDay() + 6) % 7))).toISOString();
-  return new Date(Date.UTC(year, month, 1)).toISOString();
+function dateInTimeZone(date, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function periodStartISO(period, now, timeZone) {
+  const [year, month, day] = dateInTimeZone(now, timeZone).split("-").map(Number);
+  let monthIndex = month - 1;
+  let startDay = day;
+  if (period === "weekly") {
+    const mondayOffset = (new Date(Date.UTC(year, monthIndex, day)).getUTCDay() + 6) % 7;
+    startDay -= mondayOffset;
+  } else if (period === "monthly") {
+    startDay = 1;
+  }
+  return zonedMidnightISO(year, monthIndex, startDay, timeZone);
+}
+
+function zonedMidnightISO(year, monthIndex, day, timeZone) {
+  const target = Date.UTC(year, monthIndex, day);
+  let instant = target;
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(instant)).map(({ type, value }) => [type, value]));
+    const represented = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second));
+    instant += target - represented;
+  }
+  return new Date(instant).toISOString();
 }
 
 function number(value) {
@@ -683,7 +728,11 @@ function relativeTime(value) {
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
   if (seconds < 30 * 86400) return `${Math.floor(seconds / 86400)}d ago`;
-  return new Date(value).toLocaleDateString();
+  return new Date(value).toLocaleDateString("en-GB", { timeZone: appTimeZone, day: "numeric", month: "short", year: "numeric" });
+}
+
+function formatDateTime(value) {
+  return new Date(value).toLocaleString("en-GB", { timeZone: appTimeZone, dateStyle: "medium", timeStyle: "short" });
 }
 
 function escapeHtml(value) {

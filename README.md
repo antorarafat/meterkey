@@ -18,7 +18,7 @@ Meterkey is a Cloudflare Worker gateway for OpenAI Chat Completions and remote M
    npm run dev
    ```
 
-The database migrations are in `supabase/migrations/` and are applied to the connected Supabase project. The tables have RLS enabled and no browser policies; the Worker accesses them using `SUPABASE_SECRET_KEY`.
+The database migrations are in `supabase/migrations/` and are applied to the connected Supabase project. Set `APP_TIMEZONE=Asia/Dhaka` in `.dev.vars`; Dhaka time controls displayed calendar dates, expiry, and daily, Monday-start weekly, and monthly budget boundaries. Database timestamps remain stored as UTC instants. The tables have RLS enabled and no browser policies; the Worker accesses them using `SUPABASE_SECRET_KEY`.
 
 ## Run temporarily with Docker
 
@@ -46,7 +46,7 @@ The gateway currently handles text-only Chat Completions. Direct model-provider 
 Use the generated key with an OpenAI-compatible client:
 
 ```sh
-export OPENAI_BASE_URL='https://<your-worker-domain>/v1'
+export OPENAI_BASE_URL='https://meterkey.indiehive.xyz/v1'
 export OPENAI_API_KEY='cfsk_your_generated_key'
 curl "$OPENAI_BASE_URL/chat/completions" \
   -H "Authorization: Bearer $OPENAI_API_KEY" \
@@ -58,13 +58,13 @@ For SDKs and other compatible environments, set the base URL to the Worker URL e
 
 ## Connect through MCP
 
-Meterkey exposes a Streamable HTTP MCP endpoint at `https://<your-worker-domain>/mcp`. It supports the stateless MCP `2026-07-28` discovery flow and the earlier `initialize` handshake. It provides a `chat_completion` tool scoped to the models on that Meterkey key; each tool call uses the same budget and usage accounting as the OpenAI-compatible endpoint.
+Meterkey exposes a Streamable HTTP MCP endpoint at `https://meterkey.indiehive.xyz/mcp`. It supports the stateless MCP `2026-07-28` discovery flow and the earlier `initialize` handshake. It provides a `chat_completion` tool scoped to the models on that Meterkey key; each tool call uses the same budget and usage accounting as the OpenAI-compatible endpoint.
 
 For Codex, set the generated Meterkey token in your shell and add this to `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.meterkey]
-url = "https://<your-worker-domain>/mcp"
+url = "https://meterkey.indiehive.xyz/mcp"
 bearer_token_env_var = "METERKEY_API_KEY"
 ```
 
@@ -76,7 +76,7 @@ Codex CLI, its IDE extension, and the Codex desktop app use the same MCP config.
 
 ## Deploy to Cloudflare
 
-Set `ADMIN_EMAIL` in `.dev.vars` first. For the initial deployment, upload the local secrets with the Worker in one command:
+Set `ADMIN_EMAIL` and `APP_TIMEZONE=Asia/Dhaka` in `.dev.vars` first. The Worker is configured for the custom domain `meterkey.indiehive.xyz`. For the initial deployment, upload the local secrets with the Worker in one command:
 
 ```sh
 npm run deploy -- --secrets-file .dev.vars
@@ -89,7 +89,7 @@ Wrangler uploads the values as Worker secrets. For later rotations, use `npx wra
 - Supported endpoints: `POST /v1/chat/completions`, `GET /v1/models`, `GET /v1/models/{model}`, and `POST /mcp`.
 - Requests are text-only. Tool calls, images, audio, other OpenAI APIs, and non-standard service tiers are rejected until their costs are accounted for.
 - If a client omits `max_completion_tokens`, the Worker sets it to 1,024; it caps larger requests at 4,096 tokens so it can reserve budget before sending the request.
-- A key can have a daily, weekly (UTC Monday start), or monthly (UTC calendar month) budget, or no budget cap. An optional expiry date is enforced in UTC. Pausing blocks requests immediately; archiving is permanent.
+- A key can have a daily, weekly (Dhaka Monday start), or monthly (Dhaka calendar month) budget, or no budget cap. An optional expiry date is enforced using the Dhaka calendar date. Pausing blocks requests immediately; archiving is permanent.
 - The Worker reserves an upper-bound estimate before forwarding a request, then records the usage returned by OpenAI. Streaming requests ask OpenAI to include usage in the final stream event.
 - The dashboard stores model, token counts, request ID, timestamp, and estimated cost. It does not store prompts or completions.
 - Prices are seeded from the standard-rate table at [OpenAI API pricing](https://developers.openai.com/api/docs/pricing). Rates can change, and office pricing may differ; dashboard spend is an estimate, not the office billing ledger. Update `gateway_model_rates` when rates change.
