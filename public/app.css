@@ -161,10 +161,14 @@ button { color: inherit; }
 
 .app-shell { padding-bottom: 30px; }
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   height: 64px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  background: var(--background);
   border-bottom: 1px solid var(--border);
 }
 .topbar-right { display: flex; align-items: center; gap: 15px; }
