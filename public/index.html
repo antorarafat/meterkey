@@ -123,50 +123,72 @@
       </footer>
     </div>
 
-    <dialog id="connect-dialog" class="dialog connect-dialog" aria-labelledby="connect-title">
+    <dialog id="connect-dialog" class="dialog connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-description">
       <div class="connect-dialog-card">
-        <div class="dialog-top"><div><div class="eyebrow">PROJECT CONNECTION</div><h2 id="connect-title">Connect your app</h2><p class="muted connect-lead">Choose a client to get its endpoint and setup snippet.</p></div><button type="button" class="button ghost small" data-close-connect>Close</button></div>
-        <label class="connect-key-field">Meterkey API key<div class="connect-key-control"><input id="connect-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a cfsk_ key or create one now" /><button id="toggle-connect-key" class="button ghost small" type="button">Show</button><button id="copy-connect-key" class="button ghost small" type="button">Copy key</button></div><span>Keys are stored as hashes. Paste a saved token, or create a key to fill it automatically. This value stays in the current browser session only.</span></label>
+        <header class="connect-dialog-header">
+          <div><span class="connect-kicker">SETUP</span><h2 id="connect-title">Connect your app</h2><p id="connect-description">Choose a client and copy its setup.</p></div>
+          <button type="button" class="icon-button" data-close-connect aria-label="Close">×</button>
+        </header>
+
+        <section class="connect-key-section">
+          <label class="connect-key-field">Meterkey API key
+            <div class="connect-key-control"><input id="connect-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a cfsk_ key or create one first" /><button id="toggle-connect-key" class="button ghost small" type="button">Show</button><button id="copy-connect-key" class="button secondary small" type="button">Copy key</button></div>
+          </label>
+          <span id="connect-key-hint" class="connect-key-hint">Paste a key to load the models it can use. The key stays in this browser session.</span>
+        </section>
+
         <div class="connect-tabs" role="tablist" aria-label="Connection type">
           <button id="connect-tab-app" class="connect-tab active" role="tab" aria-selected="true" aria-controls="connect-panel-app">OpenAI API</button>
-          <button id="connect-tab-mcp" class="connect-tab" role="tab" aria-selected="false" aria-controls="connect-panel-mcp">MCP</button>
+          <button id="connect-tab-mcp" class="connect-tab" role="tab" aria-selected="false" aria-controls="connect-panel-mcp">MCP tools</button>
         </div>
-        <section id="connect-panel-app" class="connect-panel" role="tabpanel" aria-labelledby="connect-tab-app">
-          <div class="connect-select-row">
-            <label>Client<select id="connect-client"><option value="env">CLI / SDK environment</option><option value="python">Python SDK</option><option value="javascript">JavaScript / TypeScript SDK</option><option value="curl">cURL</option><option value="opencode">OpenCode model provider</option><option value="cline">Cline model provider</option></select></label>
-          </div>
-          <label class="connect-model-field">Model ID<input id="connect-model-id" type="text" placeholder="your-allowed-model" autocomplete="off" spellcheck="false" /><span>Use a model enabled for this Meterkey key.</span></label>
-          <div class="connect-values">
-            <div class="connect-value"><span>Base URL</span><code id="connect-api-url"></code><button class="copy-mini" data-copy="connect-api-url">Copy</button></div>
-          </div>
-          <div id="connect-app-warning" class="connect-warning hidden"></div>
-          <pre class="connect-snippet"><code id="connect-app-snippet"></code></pre>
-          <div class="connect-footer"><span id="connect-app-hint" class="muted">The OpenAI key remains inside the Worker.</span><button class="button secondary small" data-copy="connect-app-snippet">Copy setup</button></div>
-          <p class="connect-capability-note">Meterkey accepts text-only Chat Completions today. Direct requests containing tools or functions are rejected. Codex itself uses the Responses API, so connect Codex from the MCP tab to use Meterkey as a tool.</p>
-          <div id="connect-app-token-setup" class="hidden">
-            <pre class="connect-snippet compact"><code id="connect-app-env-snippet"></code></pre>
-            <div class="connect-footer"><span id="connect-app-env-hint" class="muted">Set this variable before starting your client.</span><button class="button secondary small" data-copy="connect-app-env-snippet">Copy token setup</button></div>
-          </div>
-        </section>
-        <section id="connect-panel-mcp" class="connect-panel hidden" role="tabpanel" aria-labelledby="connect-tab-mcp">
-          <div class="connect-select-row">
-            <label>Client<select id="connect-mcp-client"><option value="codex">Codex CLI / IDE</option><option value="chatgpt_desktop">ChatGPT desktop app</option><option value="opencode">OpenCode</option><option value="cline">Cline</option><option value="other">Other MCP client</option><option value="chatgpt_web">ChatGPT web</option></select></label>
-          </div>
-          <div id="connect-mcp-setup">
+
+        <div class="connect-dialog-body">
+          <section id="connect-panel-app" class="connect-panel" role="tabpanel" aria-labelledby="connect-tab-app">
+            <div class="connect-setup-grid">
+              <label class="connect-control-field">Client<select id="connect-client"><option value="env">CLI / SDK environment</option><option value="python">Python SDK</option><option value="javascript">JavaScript / TypeScript SDK</option><option value="curl">cURL</option><option value="opencode">OpenCode model provider</option><option value="cline">Cline model provider</option></select></label>
+              <label id="connect-model-field" class="connect-control-field">Model used by the sample<select id="connect-model-id" aria-describedby="connect-model-status" disabled><option value="">Paste a key to load models</option></select></label>
+            </div>
+            <p id="connect-model-status" class="connect-model-status" aria-live="polite">Choose one of the models this key is allowed to call. The copied sample uses your selection.</p>
             <div class="connect-values">
-              <div class="connect-value"><span>Server URL</span><code id="connect-mcp-url"></code><button class="copy-mini" data-copy="connect-mcp-url">Copy</button></div>
-              <div class="connect-value"><span>Authorization</span><code>Bearer &lt;Meterkey API key&gt;</code></div>
+              <div class="connect-value"><span>Base URL</span><code id="connect-api-url"></code><button class="copy-mini" data-copy="connect-api-url">Copy</button></div>
             </div>
-            <pre class="connect-snippet compact"><code id="connect-mcp-snippet"></code></pre>
-            <div class="connect-footer"><span id="connect-mcp-hint" class="muted">This adds Meterkey’s budgeted chat completion tool to Codex.</span><button id="connect-mcp-panel-copy" class="button secondary small" data-copy="connect-mcp-snippet">Copy setup</button></div>
-            <div id="connect-mcp-token-setup">
-              <pre class="connect-snippet compact"><code id="connect-mcp-env-snippet"></code></pre>
-              <div class="connect-footer"><span id="connect-mcp-env-hint" class="muted">Set the key in your shell before starting the client.</span><button class="button secondary small" data-copy="connect-mcp-env-snippet">Copy token setup</button></div>
+            <div id="connect-app-warning" class="connect-warning hidden"></div>
+            <section class="connect-code-card">
+              <div class="connect-code-heading"><strong>Setup example</strong><button class="button secondary small" data-copy="connect-app-snippet">Copy</button></div>
+              <pre class="connect-snippet"><code id="connect-app-snippet"></code></pre>
+              <p id="connect-app-hint" class="connect-hint">Paste a Meterkey key to load its allowed models.</p>
+            </section>
+            <p class="connect-capability-note">Meterkey currently supports text-only Chat Completions. Tool and function calls are rejected. Codex uses the Responses API, so connect it from the MCP tools tab.</p>
+            <section id="connect-app-token-setup" class="connect-code-card compact hidden">
+              <div class="connect-code-heading"><strong>Set the key in your shell</strong><button class="button secondary small" data-copy="connect-app-env-snippet">Copy</button></div>
+              <pre class="connect-snippet compact"><code id="connect-app-env-snippet"></code></pre>
+              <p id="connect-app-env-hint" class="connect-hint">Run this in the shell that starts your client.</p>
+            </section>
+          </section>
+
+          <section id="connect-panel-mcp" class="connect-panel hidden" role="tabpanel" aria-labelledby="connect-tab-mcp">
+            <label class="connect-control-field connect-mcp-client-field">Client<select id="connect-mcp-client"><option value="codex">Codex CLI / IDE</option><option value="chatgpt_desktop">ChatGPT desktop app</option><option value="opencode">OpenCode</option><option value="cline">Cline</option><option value="other">Other MCP client</option><option value="chatgpt_web">ChatGPT web</option></select></label>
+            <div id="connect-mcp-setup">
+              <div class="connect-values">
+                <div class="connect-value"><span>Server URL</span><code id="connect-mcp-url"></code><button class="copy-mini" data-copy="connect-mcp-url">Copy</button></div>
+                <div class="connect-value"><span>Authorization</span><code>Bearer &lt;Meterkey API key&gt;</code></div>
+              </div>
+              <section class="connect-code-card">
+                <div class="connect-code-heading"><strong>Connection setup</strong><button id="connect-mcp-panel-copy" class="button secondary small" data-copy="connect-mcp-snippet">Copy</button></div>
+                <pre class="connect-snippet compact"><code id="connect-mcp-snippet"></code></pre>
+                <p id="connect-mcp-hint" class="connect-hint">Meterkey’s budgeted chat completion tool is added to the client.</p>
+              </section>
+              <section id="connect-mcp-token-setup" class="connect-code-card compact">
+                <div class="connect-code-heading"><strong>Set the key in your shell</strong><button class="button secondary small" data-copy="connect-mcp-env-snippet">Copy</button></div>
+                <pre class="connect-snippet compact"><code id="connect-mcp-env-snippet"></code></pre>
+                <p id="connect-mcp-env-hint" class="connect-hint">Run this before starting the client.</p>
+              </section>
             </div>
-          </div>
-          <div id="connect-mcp-web-limitation" class="connect-warning hidden"><strong>ChatGPT web needs a different sign-in flow.</strong><p>Custom MCP apps on ChatGPT web require a supported Business or Enterprise/Edu workspace and a public HTTPS endpoint. Authenticated servers need OAuth; Meterkey currently uses bearer API keys, so this endpoint cannot connect directly yet. Use the ChatGPT desktop option above for bearer-token MCP setup.</p><a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt" target="_blank" rel="noreferrer">ChatGPT custom MCP requirements</a></div>
-        </section>
-        <div class="connect-dialog-bottom"><span>Only the Meterkey key is used by your client. Never paste your office OpenAI key here.</span><button type="button" class="button primary small" data-close-connect>Done</button></div>
+            <div id="connect-mcp-web-limitation" class="connect-warning hidden"><strong>ChatGPT web needs a different sign-in flow.</strong><p>Custom MCP apps on ChatGPT web require a supported Business or Enterprise/Edu workspace and a public HTTPS endpoint. Authenticated servers need OAuth; Meterkey currently uses bearer API keys, so this endpoint cannot connect directly yet. Use the ChatGPT desktop option above for bearer-token MCP setup.</p><a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt" target="_blank" rel="noreferrer">ChatGPT custom MCP requirements</a></div>
+          </section>
+        </div>
+
+        <footer class="connect-dialog-footer"><span>Use your Meterkey key here. Never paste your office OpenAI key.</span><button type="button" class="button ghost" data-close-connect>Done</button></footer>
       </div>
     </dialog>
 

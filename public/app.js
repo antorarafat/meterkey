@@ -5,6 +5,8 @@ const session = {
 };
 
 const state = { keys: [], events: [], daily: [], models: [], modelLoadError: false, summary: {}, filter: "all", connectTab: "app", connectionSecret: "", connectionModels: [] };
+let connectionModelTimer;
+let connectionModelLookup = 0;
 const loginView = document.querySelector("#login-view");
 const dashboardView = document.querySelector("#dashboard-view");
 const keyDialog = document.querySelector("#key-dialog");
@@ -17,12 +19,21 @@ document.querySelector("#connect-tab-app").addEventListener("click", () => setCo
 document.querySelector("#connect-tab-mcp").addEventListener("click", () => setConnectTab("mcp"));
 document.querySelector("#connect-client").addEventListener("change", renderConnectSnippets);
 document.querySelector("#connect-mcp-client").addEventListener("change", renderConnectSnippets);
-document.querySelector("#connect-model-id").addEventListener("input", renderConnectSnippets);
+document.querySelector("#connect-model-id").addEventListener("change", renderConnectSnippets);
 document.querySelector("#connect-api-key").addEventListener("input", (event) => {
   if (event.currentTarget.value !== state.connectionSecret) {
+    clearTimeout(connectionModelTimer);
+    connectionModelLookup += 1;
     state.connectionSecret = "";
     state.connectionModels = [];
-    document.querySelector("#connect-model-id").value = "";
+    setConnectModelOptions([]);
+    const modelStatus = document.querySelector("#connect-model-status");
+    modelStatus.classList.remove("error");
+    modelStatus.textContent = "Paste a key to load the models it can use.";
+    const key = event.currentTarget.value.trim();
+    if (key.startsWith("cfsk_") && key.length > 20) {
+      connectionModelTimer = setTimeout(() => loadConnectionModels(key), 450);
+    }
   }
   renderConnectSnippets();
 });
@@ -63,10 +74,15 @@ document.querySelector("#sign-out").addEventListener("click", async () => {
   await request("/api/auth/logout", { method: "POST" }).catch(() => null);
   state.connectionSecret = "";
   state.connectionModels = [];
+  clearTimeout(connectionModelTimer);
+  connectionModelLookup += 1;
   document.querySelector("#connect-api-key").value = "";
   document.querySelector("#connect-api-key").type = "password";
   document.querySelector("#toggle-connect-key").textContent = "Show";
-  document.querySelector("#connect-model-id").value = "";
+  setConnectModelOptions([]);
+  const modelStatus = document.querySelector("#connect-model-status");
+  modelStatus.classList.remove("error");
+  modelStatus.textContent = "Paste a key to load the models it can use.";
   renderConnectSnippets();
   clearSession();
   showLogin();
@@ -159,6 +175,49 @@ function openConnectDialog() {
   if (!dialog.open) dialog.showModal();
 }
 
+function setConnectModelOptions(models, selected = "") {
+  const select = document.querySelector("#connect-model-id");
+  select.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = models.length ? "Choose a model" : "Paste a key to load models";
+  select.append(placeholder);
+  for (const model of models) {
+    const option = document.createElement("option");
+    option.value = model;
+    option.textContent = model;
+    select.append(option);
+  }
+  select.value = models.includes(selected) ? selected : models[0] || "";
+  select.disabled = models.length === 0;
+}
+
+async function loadConnectionModels(apiKey) {
+  const key = apiKey.trim();
+  if (!key) return;
+  const lookup = ++connectionModelLookup;
+  document.querySelector("#connect-model-status").textContent = "Loading models allowed by this key…";
+  document.querySelector("#connect-model-status").classList.remove("error");
+  document.querySelector("#connect-model-id").disabled = true;
+  try {
+    const response = await fetch("/v1/models", { headers: { Authorization: `Bearer ${key}` } });
+    const result = await parseResponse(response);
+    if (lookup !== connectionModelLookup || document.querySelector("#connect-api-key").value.trim() !== key) return;
+    state.connectionModels = (result.data || []).map((model) => model.id);
+    setConnectModelOptions(state.connectionModels);
+    document.querySelector("#connect-model-status").textContent = state.connectionModels.length
+      ? `${state.connectionModels.length} allowed model${state.connectionModels.length === 1 ? "" : "s"} loaded. Choose one for the copied sample.`
+      : "This key does not have any models enabled.";
+  } catch (error) {
+    if (lookup !== connectionModelLookup || document.querySelector("#connect-api-key").value.trim() !== key) return;
+    state.connectionModels = [];
+    setConnectModelOptions([]);
+    document.querySelector("#connect-model-status").textContent = error.message || "Could not load models for this key.";
+    document.querySelector("#connect-model-status").classList.add("error");
+  }
+  renderConnectSnippets();
+}
+
 function setConnectTab(tab) {
   state.connectTab = tab;
   const appSelected = tab === "app";
@@ -181,11 +240,14 @@ function toggleConnectKeyVisibility() {
 function renderConnectSnippets() {
   const apiUrl = `${location.origin}/v1`;
   const mcpUrl = `${location.origin}/mcp`;
-  const model = document.querySelector("#connect-model-id")?.value.trim() || "your-allowed-model";
+  const model = document.querySelector("#connect-model-id")?.value || "your-allowed-model";
   document.querySelector("#connect-api-url").textContent = apiUrl;
   document.querySelector("#connect-mcp-url").textContent = mcpUrl;
 
   const client = document.querySelector("#connect-client").value;
+  const clientUsesModel = client !== "env";
+  document.querySelector("#connect-model-field").classList.toggle("hidden", !clientUsesModel);
+  document.querySelector("#connect-model-status").classList.toggle("hidden", !clientUsesModel);
   const appSnippets = {
     env: `export OPENAI_BASE_URL='${apiUrl}'\nread -s OPENAI_API_KEY\nexport OPENAI_API_KEY\n\n# Paste your Meterkey key at the prompt, then press Enter.`,
     python: `import os\nfrom openai import OpenAI\n\nclient = OpenAI(\n    api_key=os.environ["OPENAI_API_KEY"],\n    base_url="${apiUrl}",\n)\n\nresponse = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(response.choices[0].message.content)`,
@@ -207,6 +269,7 @@ function renderConnectSnippets() {
     cline: `In Cline settings choose OpenAI Compatible, then enter:\n\nBase URL: ${apiUrl}\nAPI Key: paste your Meterkey key\nModel ID: ${model}\n\nThis is for text-only Chat Completions.`,
   };
   document.querySelector("#connect-app-snippet").textContent = appSnippets[client] || appSnippets.env;
+  document.querySelector('[data-copy="connect-app-snippet"]').disabled = clientUsesModel && !document.querySelector("#connect-model-id").value;
   const appWarning = document.querySelector("#connect-app-warning");
   const appTokenSetup = document.querySelector("#connect-app-token-setup");
   appWarning.classList.toggle("hidden", !["opencode", "cline"].includes(client));
@@ -221,8 +284,8 @@ function renderConnectSnippets() {
     ? "Run this in the shell that starts OpenCode. The key won’t echo while you paste it."
     : "Run this in the shell that starts your client. The key won’t echo while you paste it.";
   document.querySelector("#connect-app-hint").textContent = state.connectionModels.length
-    ? `The OpenAI key stays inside the Worker. This key allows ${state.connectionModels.join(", ")}.`
-    : "The OpenAI key stays inside the Worker. Enter a model enabled for this Meterkey key.";
+    ? `This key can use ${state.connectionModels.length} model${state.connectionModels.length === 1 ? "" : "s"}. The example uses the selected model.`
+    : "Paste a Meterkey key to load the models it can use.";
 
   const mcpClient = document.querySelector("#connect-mcp-client").value;
   const mcpSetup = document.querySelector("#connect-mcp-setup");
@@ -476,10 +539,14 @@ async function saveKey(event) {
       toast("API key updated.");
     } else {
       const result = await request("/api/admin/keys", { method: "POST", body: JSON.stringify(payload) });
+      clearTimeout(connectionModelTimer);
+      connectionModelLookup += 1;
       state.connectionSecret = result.secret;
       state.connectionModels = result.key?.allowed_models || models;
       document.querySelector("#connect-api-key").value = result.secret;
-      document.querySelector("#connect-model-id").value = state.connectionModels[0] || "";
+      setConnectModelOptions(state.connectionModels);
+      document.querySelector("#connect-model-status").textContent = `${state.connectionModels.length} allowed model${state.connectionModels.length === 1 ? "" : "s"} loaded. Choose one for the copied sample.`;
+      document.querySelector("#connect-model-status").classList.remove("error");
       document.querySelector("#connect-api-key").type = "password";
       document.querySelector("#toggle-connect-key").textContent = "Show";
       renderConnectSnippets();
