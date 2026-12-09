@@ -170,23 +170,52 @@
       </div>
     </dialog>
 
-    <dialog id="key-dialog" class="dialog">
-      <form id="key-form" class="dialog-card">
-        <div class="dialog-top"><div><div class="eyebrow">KEY CONFIGURATION</div><h2 id="key-dialog-title">Create API key</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button></div>
+    <dialog id="key-dialog" class="dialog key-dialog" aria-labelledby="key-dialog-title" aria-describedby="key-dialog-description">
+      <form id="key-form" class="key-dialog-form">
+        <header class="key-dialog-header">
+          <div><span class="key-dialog-kicker">ACCESS CONTROL</span><h2 id="key-dialog-title">Create API key</h2><p id="key-dialog-description">Set a budget and choose which models this key can access.</p></div>
+          <button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button>
+        </header>
         <input name="id" type="hidden" />
-        <label>Key name<input name="name" maxlength="80" placeholder="e.g. local dev, docs bot" required /></label>
-        <div class="budget-controls">
-          <label>Budget limit <span class="field-unit">USD</span><div class="money-input"><span>$</span><input name="budget_usd" type="number" min="0.01" max="1000000" step="0.01" placeholder="25.00" /></div></label>
-          <label>Reset period<select name="budget_period"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly" selected>Monthly</option></select></label>
+        <div class="key-dialog-body">
+          <section class="key-section">
+            <div class="key-section-heading"><h3>Key name</h3><p>Give this key a name you’ll recognize.</p></div>
+            <label class="key-field"><span class="sr-only">Key name</span><input class="key-control" name="name" maxlength="80" placeholder="e.g. Local development" required /></label>
+          </section>
+
+          <div class="key-settings-grid">
+            <section class="key-section">
+              <div class="key-section-heading"><h3>Usage budget</h3><p>Set a recurring spending limit.</p></div>
+              <div class="key-budget-fields">
+                <label class="key-field"><span>Amount <span class="field-unit">USD</span></span><div class="key-money-field"><span>$</span><input class="key-control" name="budget_usd" type="number" min="0.01" max="1000000" step="0.01" placeholder="10.00" /></div></label>
+                <label class="key-field"><span>Resets</span><select class="key-control" name="budget_period"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly" selected>Monthly</option></select></label>
+              </div>
+              <label class="key-unlimited-row"><input name="budget_unlimited" type="checkbox" /><span class="key-checkbox" aria-hidden="true"></span><span class="key-unlimited-copy"><strong>Unlimited budget</strong><small>Allow usage without a spending cap.</small></span></label>
+            </section>
+
+            <section class="key-section">
+              <div class="key-section-heading"><h3>Expiration</h3><p>Optional. Leave blank for no expiry.</p></div>
+              <label class="key-field"><span>Expires on <span class="field-unit">UTC</span></span><input class="key-control" name="expires_on" type="date" /></label>
+            </section>
+          </div>
+
+          <section class="key-section model-access-section">
+            <div class="model-access-heading">
+              <div class="key-section-heading"><h3>Allowed models <span id="model-selected-count" class="model-selection-badge" aria-live="polite">0 selected</span></h3><p>Only priced models can be enabled for a key.</p></div>
+              <span id="model-loading" class="model-availability"></span>
+            </div>
+            <label class="key-field model-search-field"><span class="sr-only">Filter models</span><input id="model-search" class="key-control" type="search" placeholder="Filter available models…" autocomplete="off" /></label>
+            <div id="model-options" class="model-options" role="group" aria-label="Available models"></div>
+            <div id="model-filter-empty" class="model-filter-empty hidden">No models match that filter.</div>
+            <div id="model-empty" class="inline-note hidden">No models are available. Check the OpenAI credential and refresh.</div>
+            <p class="model-pricing-note">Models without a Meterkey price are shown but unavailable. Add their current rate before enabling them.</p>
+          </section>
+          <div id="key-form-error" class="key-form-error" role="alert"></div>
         </div>
-        <label class="check-row"><input name="budget_unlimited" type="checkbox" /><span>Unlimited budget</span></label>
-        <label>Optional expiry date <span class="field-unit">UTC</span><input name="expires_on" type="date" /></label>
-        <div class="model-heading"><label class="plain-label">Allowed models</label><span id="model-loading" class="muted tiny"></span></div>
-        <div id="model-options" class="model-options"></div>
-        <div id="model-empty" class="inline-note hidden">No models are available. Check the OpenAI credential and refresh.</div>
-        <p class="model-pricing-note">Only models with a published price in Meterkey are selectable. Add a current rate in Supabase before allowing a model with no price.</p>
-        <div id="key-form-error" class="form-error" role="alert"></div>
-        <div class="dialog-actions"><button type="button" class="button ghost" data-close-dialog>Cancel</button><button id="save-key" type="submit" class="button primary">Create key</button></div>
+        <footer class="key-dialog-footer">
+          <span id="key-footer-note" class="key-footer-note">The full key is shown once after creation.</span>
+          <div><button type="button" class="button ghost" data-close-dialog>Cancel</button><button id="save-key" type="submit" class="button primary">Create key</button></div>
+        </footer>
       </form>
     </dialog>
 

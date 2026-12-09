@@ -39,6 +39,8 @@ document.querySelector("#connect-created-key").addEventListener("click", () => {
 });
 document.querySelector("#refresh-models").addEventListener("click", refreshModels);
 document.querySelector("input[name=budget_unlimited]").addEventListener("change", updateBudgetFields);
+document.querySelector("#model-search").addEventListener("input", filterModelOptions);
+document.querySelector("#model-options").addEventListener("change", updateModelSelectionCount);
 
 document.querySelector("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -373,6 +375,7 @@ function openKeyDialog(key = null) {
   updateBudgetFields();
   document.querySelector("#key-dialog-title").textContent = key ? "Edit API key" : "Create API key";
   document.querySelector("#save-key").textContent = key ? "Save changes" : "Create key";
+  document.querySelector("#key-footer-note").textContent = key ? "Changes apply immediately to this key." : "The full key is shown once after creation.";
   renderModelOptions(key?.allowed_models || []);
   keyDialog.showModal();
 }
@@ -381,8 +384,10 @@ function renderModelOptions(selected) {
   const container = document.querySelector("#model-options");
   const loading = document.querySelector("#model-loading");
   const empty = document.querySelector("#model-empty");
-  loading.textContent = state.models.length ? `${state.models.length} available to your OpenAI key` : "";
+  loading.textContent = `${state.models.length} models`;
+  document.querySelector("#model-search").value = "";
   empty.classList.toggle("hidden", state.models.length > 0);
+  document.querySelector("#model-filter-empty").classList.add("hidden");
   container.innerHTML = state.models.map((model) => {
     const checked = selected.includes(model.model) ? "checked" : "";
     const unavailable = model.priced ? "" : "disabled";
@@ -391,6 +396,23 @@ function renderModelOptions(selected) {
       : "Visible from OpenAI; no Meterkey rate configured";
     return `<label class="model-choice${model.priced ? "" : " unpriced"}"><input type="checkbox" name="allowed_models" value="${escapeHtml(model.model)}" ${checked} ${unavailable}><span><strong>${escapeHtml(model.model)}</strong><small>${pricing}</small></span></label>`;
   }).join("");
+  updateModelSelectionCount();
+}
+
+function updateModelSelectionCount() {
+  const count = document.querySelectorAll("#model-options input[name=allowed_models]:checked").length;
+  document.querySelector("#model-selected-count").textContent = `${count} selected`;
+}
+
+function filterModelOptions() {
+  const query = document.querySelector("#model-search").value.trim().toLowerCase();
+  let visible = 0;
+  document.querySelectorAll("#model-options .model-choice").forEach((choice) => {
+    const matches = choice.textContent.toLowerCase().includes(query);
+    choice.classList.toggle("hidden", !matches);
+    if (matches) visible += 1;
+  });
+  document.querySelector("#model-filter-empty").classList.toggle("hidden", !query || visible > 0 || state.models.length === 0);
 }
 
 function renderAvailableModels() {
@@ -428,6 +450,7 @@ function updateBudgetFields() {
   const form = document.querySelector("#key-form");
   const unlimited = form.elements.budget_unlimited.checked;
   form.elements.budget_usd.disabled = unlimited;
+  form.elements.budget_period.disabled = unlimited;
   form.elements.budget_usd.required = !unlimited;
 }
 
