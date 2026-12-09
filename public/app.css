@@ -71,8 +71,7 @@ button { color: inherit; }
   background: var(--background);
   box-shadow: 0 2px 5px rgb(0 0 0 / 5%);
 }
-.login-card h1,
-.page-heading h1 {
+.login-card h1 {
   margin: 9px 0;
   font-size: 32px;
   font-weight: 650;
@@ -172,19 +171,6 @@ button { color: inherit; }
   border-bottom: 1px solid var(--border);
 }
 .topbar-right { display: flex; align-items: center; gap: 15px; }
-.page-heading {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 32px 0 22px;
-}
-.heading-actions { display: flex; gap: 8px; flex: none; }
-.page-heading h1 { margin: 7px 0; font-size: 34px; }
-.page-heading h1 em { color: var(--green); font-style: normal; }
-.page-heading p { margin: 7px 0 0; font-size: 13px; }
-.heading-slash { margin: 0 7px; color: var(--muted-soft); }
-
 .stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
 .stat-card {
   min-height: 128px;
@@ -285,8 +271,6 @@ button { color: inherit; }
 .app-footer { display: flex; justify-content: space-between; gap: 12px; padding: 19px 2px; color: var(--muted); font-size: 9px; }
 .app-footer a { color: var(--green); text-decoration: none; }
 .app-footer a:hover { text-decoration: underline; }
-.footer-dot { padding: 0 4px; color: var(--muted-soft); }
-
 .dialog {
   width: min(500px, calc(100% - 28px));
   max-width: none;
@@ -384,7 +368,6 @@ button { color: inherit; }
   .keys-table { min-width: 790px; }
   .activity-table { min-width: 610px; }
   .app-footer { flex-direction: column; }
-  .page-heading h1 { font-size: 29px; }
 }
 @media (max-width: 560px) {
   .login-shell, .app-shell { width: calc(100% - 28px); }
@@ -392,11 +375,6 @@ button { color: inherit; }
   .login-card h1 { font-size: 27px; }
   .topbar { height: 60px; }
   .topbar-right { gap: 8px; }
-  .page-heading { align-items: flex-start; flex-direction: column; padding: 25px 0 18px; }
-  .page-heading h1 { font-size: 27px; }
-  .page-heading .button { width: 100%; }
-  .heading-actions { width: 100%; }
-  .heading-actions .button { flex: 1; }
   .stat-grid { gap: 8px; }
   .stat-card { min-height: 108px; padding: 13px; }
   .stat-value { font-size: 24px; }
