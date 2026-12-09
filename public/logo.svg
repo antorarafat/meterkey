@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 48" role="img" aria-labelledby="title">
+  <title id="title">Meterkey</title>
+  <rect x="2" y="2" width="44" height="44" rx="13" fill="#171717"/>
+  <path d="M10 14h5M10 23h5M10 32h5" fill="none" stroke="#7ce0b4" stroke-linecap="round" stroke-width="2.5"/>
+  <circle cx="29" cy="17" r="6" fill="none" stroke="#7ce0b4" stroke-width="2.8"/>
+  <path d="M29 23v10h6v-4h4v-5h-4" fill="none" stroke="#7ce0b4" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.8"/>
+  <text x="58" y="33" fill="#171717" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="27" font-weight="650" letter-spacing="-1.4">meterkey</text>
+</svg>

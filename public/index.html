@@ -6,6 +6,9 @@
     <meta name="theme-color" content="#ffffff" />
     <meta name="description" content="A private OpenAI API gateway with per-key budgets and usage tracking." />
     <title>Meterkey · OpenAI Usage Gateway</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
     <link rel="stylesheet" href="/app.css" />
   </head>
   <body>
@@ -13,25 +16,23 @@
     <div class="ambient ambient-two"></div>
 
     <main id="login-view" class="login-shell">
-      <div class="brand-lockup"><span>meterkey</span></div>
+      <a class="login-brand" href="/" aria-label="Meterkey home"><img src="/logo.svg" width="220" height="48" alt="Meterkey" /></a>
       <div class="login-card">
-        <div class="eyebrow">PRIVATE API GATEWAY</div>
-        <h1>Know what every key spends.</h1>
-        <p class="muted">Sign in with the Supabase Auth account allowed to manage this gateway.</p>
+        <h1>Welcome back</h1>
+        <p class="muted">Sign in to manage your API keys and usage.</p>
         <form id="login-form" class="stack">
           <label>Email<input name="email" type="email" autocomplete="username" required /></label>
           <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
           <button class="button primary full" type="submit">Sign in</button>
         </form>
         <div id="login-error" class="form-error" role="alert"></div>
-        <div class="login-foot"><span class="status-dot"></span> Your OpenAI key stays inside the Worker</div>
+        <div class="login-foot"><span class="status-dot"></span> Your OpenAI key stays on the server</div>
       </div>
-      <footer>Meterkey · personal usage control for OpenAI</footer>
     </main>
 
     <div id="dashboard-view" class="app-shell hidden">
       <header class="topbar">
-        <a class="brand-lockup" href="/" aria-label="Meterkey home"><span>meterkey</span></a>
+        <a class="brand-lockup" href="/" aria-label="Meterkey home"><img src="/logo.svg" width="132" height="29" alt="Meterkey" /></a>
         <div class="topbar-right">
           <button id="new-key" class="button primary small">Create API</button>
           <button id="open-connect" class="button ghost small">Connect</button>

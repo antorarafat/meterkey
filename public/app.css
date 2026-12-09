@@ -55,30 +55,28 @@ button { color: inherit; }
 .brand-lockup {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  color: var(--foreground);
+  flex: none;
   text-decoration: none;
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -.035em;
 }
-.login-shell > .brand-lockup { margin-bottom: 22px; }
+.brand-lockup img { display: block; width: 132px; height: auto; }
+.login-brand { display: block; width: min(220px, 100%); margin-bottom: 27px; }
+.login-brand img { display: block; width: 100%; height: auto; }
 .login-card {
-  width: min(430px, 100%);
-  padding: 32px;
+  width: min(400px, 100%);
+  padding: 30px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--background);
   box-shadow: 0 2px 5px rgb(0 0 0 / 5%);
 }
 .login-card h1 {
-  margin: 9px 0;
-  font-size: 32px;
+  margin: 0 0 7px;
+  font-size: 28px;
   font-weight: 650;
   line-height: 1.16;
   letter-spacing: -.045em;
 }
-.login-card > p { margin: 9px 0 24px; }
+.login-card > p { margin: 0 0 23px; font-size: 12px; }
 .eyebrow {
   color: var(--muted);
   font: 600 10px/1.5 var(--mono);
@@ -156,8 +154,6 @@ button { color: inherit; }
   font-size: 11px;
 }
 .status-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #07956b; }
-.login-shell footer { margin-top: 20px; color: var(--muted-soft); font-size: 11px; }
-
 .app-shell { padding-bottom: 30px; }
 .topbar {
   position: sticky;
