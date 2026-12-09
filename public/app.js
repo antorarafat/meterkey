@@ -1,0 +1,386 @@
+const session = {
+  accessToken: sessionStorage.getItem("meterkey.access") || "",
+  refreshToken: sessionStorage.getItem("meterkey.refresh") || "",
+  email: "",
+};
+
+const state = { keys: [], events: [], daily: [], models: [], summary: {}, filter: "all" };
+const loginView = document.querySelector("#login-view");
+const dashboardView = document.querySelector("#dashboard-view");
+const keyDialog = document.querySelector("#key-dialog");
+const secretDialog = document.querySelector("#secret-dialog");
+
+document.querySelector("#base-url").textContent = `${location.origin}/v1`;
+
+document.querySelector("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  setLoginError("");
+  const form = new FormData(event.currentTarget);
+  try {
+    const result = await request("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
+      auth: false,
+    });
+    setSession(result);
+    await enterDashboard(result.email);
+  } catch (error) {
+    setLoginError(error.message);
+  }
+});
+
+document.querySelector("#sign-out").addEventListener("click", async () => {
+  await request("/api/auth/logout", { method: "POST" }).catch(() => null);
+  clearSession();
+  showLogin();
+});
+
+document.querySelector("#new-key").addEventListener("click", () => openKeyDialog());
+document.querySelectorAll("[data-open-create]").forEach((button) => button.addEventListener("click", () => openKeyDialog()));
+document.querySelectorAll("[data-close-dialog]").forEach((button) => button.addEventListener("click", () => keyDialog.close()));
+document.querySelectorAll("[data-close-secret]").forEach((button) => button.addEventListener("click", closeSecret));
+document.querySelector("#done-secret").addEventListener("click", closeSecret);
+document.querySelector("#copy-secret").addEventListener("click", async () => {
+  await copyText(document.querySelector("#created-secret").textContent);
+  toast("API key copied to clipboard.");
+});
+document.querySelectorAll("[data-copy]").forEach((button) => button.addEventListener("click", async () => {
+  await copyText(document.getElementById(button.dataset.copy).textContent);
+  toast("Copied to clipboard.");
+}));
+document.querySelectorAll(".filter").forEach((button) => button.addEventListener("click", () => {
+  state.filter = button.dataset.filter;
+  document.querySelectorAll(".filter").forEach((filter) => filter.classList.toggle("active", filter === button));
+  renderKeys();
+}));
+document.querySelector("#keys-body").addEventListener("click", onKeyAction);
+document.querySelector("#key-form").addEventListener("submit", saveKey);
+
+async function boot() {
+  if (!session.accessToken) return showLogin();
+  try {
+    const result = await request("/api/auth/session");
+    await enterDashboard(result.email);
+  } catch {
+    clearSession();
+    showLogin();
+  }
+}
+
+async function enterDashboard(email) {
+  session.email = email;
+  document.querySelector("#signed-in-email").textContent = email;
+  loginView.classList.add("hidden");
+  dashboardView.classList.remove("hidden");
+  await refreshDashboard();
+}
+
+async function refreshDashboard() {
+  try {
+    const [overviewResult, modelResult] = await Promise.allSettled([
+      request("/api/admin/overview"),
+      request("/api/admin/models"),
+    ]);
+    if (overviewResult.status === "rejected") throw overviewResult.reason;
+    const overview = overviewResult.value;
+    state.keys = overview.keys || [];
+    state.events = overview.events || [];
+    state.daily = overview.daily || [];
+    state.summary = overview.summary || {};
+    state.models = modelResult.status === "fulfilled" ? modelResult.value.models || [] : [];
+    renderDashboard();
+    if (modelResult.status === "rejected") toast(modelResult.reason.message || "Could not load available models.");
+  } catch (error) {
+    toast(error.message || "Could not load gateway data.");
+  }
+}
+
+function renderDashboard() {
+  const summary = state.summary;
+  document.querySelector("#stat-spend").textContent = money(summary.total_spent_usd, true);
+  document.querySelector("#stat-active").textContent = number(summary.active_keys);
+  document.querySelector("#stat-total-keys").textContent = `${number(summary.total_keys)} ${summary.total_keys === 1 ? "key" : "keys"} created`;
+  document.querySelector("#stat-requests").textContent = number(summary.requests_30d);
+  document.querySelector("#stat-tokens").textContent = compactNumber(summary.tokens_30d);
+  document.querySelector("#key-count").textContent = number(state.keys.length);
+  renderKeys();
+  renderActivity();
+  renderChart();
+}
+
+function renderKeys() {
+  const all = state.keys.filter((key) => state.filter === "all" || key.status === state.filter);
+  const body = document.querySelector("#keys-body");
+  const empty = document.querySelector("#keys-empty");
+  const table = document.querySelector(".keys-table");
+  empty.classList.toggle("hidden", state.keys.length !== 0);
+  table.classList.toggle("hidden", state.keys.length === 0);
+  if (!all.length && state.keys.length > 0) {
+    body.innerHTML = `<tr><td colspan="6" class="muted">No ${escapeHtml(state.filter)} API keys.</td></tr>`;
+    return;
+  }
+  if (!all.length) {
+    body.innerHTML = "";
+    return;
+  }
+  body.innerHTML = all.map((key) => {
+    const spent = Number(key.spent_usd || 0);
+    const budget = Number(key.budget_usd || 0);
+    const percent = budget > 0 ? Math.min(100, spent / budget * 100) : 0;
+    const progressClass = percent >= 90 ? "danger" : percent >= 70 ? "warn" : "";
+    const models = (key.allowed_models || []).slice(0, 2).map((model) => `<span class="chip">${escapeHtml(model)}</span>`).join("");
+    const more = (key.allowed_models || []).length > 2 ? `<span class="chip more-chip">+${key.allowed_models.length - 2}</span>` : "";
+    const status = `<span class="status-badge ${escapeHtml(key.status)}">${escapeHtml(key.status)}</span>`;
+    const primaryAction = key.status === "active"
+      ? `<button class="action-button" data-action="pause" data-id="${key.id}">Pause</button>`
+      : key.status === "paused"
+        ? `<button class="action-button" data-action="resume" data-id="${key.id}">Resume</button>`
+        : "";
+    const archive = key.status !== "archived" ? `<button class="action-button danger" data-action="archive" data-id="${key.id}">Archive</button>` : "";
+    return `<tr>
+      <td><span class="key-name">${escapeHtml(key.name)}</span><span class="key-prefix">${escapeHtml(key.key_prefix)}…</span></td>
+      <td><div class="model-chips">${models}${more}</div></td>
+      <td class="spend-cell"><div class="spend-numbers"><span>${money(spent)}</span><span>/ ${money(budget)}</span></div><div class="progress-track"><div class="progress-fill ${progressClass}" style="width:${percent}%"></div></div></td>
+      <td class="last-used">${key.last_used_at ? escapeHtml(relativeTime(key.last_used_at)) : "Never"}</td>
+      <td>${status}</td>
+      <td><div class="key-actions"><button class="action-button" data-action="edit" data-id="${key.id}">Edit</button>${primaryAction}${archive}</div></td>
+    </tr>`;
+  }).join("");
+}
+
+function renderActivity() {
+  const body = document.querySelector("#activity-body");
+  const empty = document.querySelector("#activity-empty");
+  const table = document.querySelector(".activity-table");
+  const latest = state.events.slice(0, 40);
+  empty.classList.toggle("hidden", latest.length > 0);
+  table.classList.toggle("hidden", latest.length === 0);
+  const keys = new Map(state.keys.map((key) => [key.id, key.name]));
+  body.innerHTML = latest.map((event) => `<tr>
+    <td>${escapeHtml(relativeTime(event.created_at))}</td>
+    <td class="event-key">${escapeHtml(keys.get(event.key_id) || "Archived key")}</td>
+    <td class="event-model">${escapeHtml(event.model)}</td>
+    <td>${number(event.input_tokens)}</td>
+    <td>${number(event.output_tokens)}</td>
+    <td class="event-cost">${money(Number(event.cost_usd), true)}</td>
+  </tr>`).join("");
+}
+
+function renderChart() {
+  const today = new Date();
+  const days = [];
+  for (let i = 13; i >= 0; i -= 1) {
+    const date = new Date(today.getTime() - i * 24 * 60 * 60 * 1000);
+    days.push(date.toISOString().slice(0, 10));
+  }
+  const totals = new Map(state.daily.map((item) => [item.day, Number(item.cost_usd || 0)]));
+  const max = Math.max(0, ...days.map((day) => totals.get(day) || 0));
+  let total = 0;
+  document.querySelector("#usage-chart").innerHTML = days.map((day) => {
+    const value = totals.get(day) || 0;
+    total += value;
+    const height = max > 0 ? Math.max(3, value / max * 100) : 3;
+    return `<div class="chart-column" title="${day}: ${money(value, true)}"><div class="chart-bar" style="height:${height}%"></div></div>`;
+  }).join("");
+  document.querySelector("#chart-total").textContent = money(total, true);
+}
+
+function openKeyDialog(key = null) {
+  const form = document.querySelector("#key-form");
+  form.reset();
+  document.querySelector("#key-form-error").textContent = "";
+  form.elements.id.value = key?.id || "";
+  form.elements.name.value = key?.name || "";
+  form.elements.budget_usd.value = key ? Number(key.budget_usd).toFixed(2) : "10.00";
+  document.querySelector("#key-dialog-title").textContent = key ? "Edit API key" : "Create API key";
+  document.querySelector("#save-key").textContent = key ? "Save changes" : "Create key";
+  renderModelOptions(key?.allowed_models || []);
+  keyDialog.showModal();
+}
+
+function renderModelOptions(selected) {
+  const container = document.querySelector("#model-options");
+  const loading = document.querySelector("#model-loading");
+  const empty = document.querySelector("#model-empty");
+  loading.textContent = state.models.length ? `${state.models.length} available to your OpenAI key` : "";
+  empty.classList.toggle("hidden", state.models.length > 0);
+  container.innerHTML = state.models.map((model) => {
+    const checked = selected.includes(model.model) ? "checked" : "";
+    const input = Number(model.input_usd_per_million);
+    const output = Number(model.output_usd_per_million);
+    return `<label class="model-choice"><input type="checkbox" name="allowed_models" value="${escapeHtml(model.model)}" ${checked}><span><strong>${escapeHtml(model.model)}</strong><small>$${input} in · $${output} out / 1M</small></span></label>`;
+  }).join("");
+}
+
+async function saveKey(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const id = form.elements.id.value;
+  const models = [...form.querySelectorAll("input[name=allowed_models]:checked")].map((input) => input.value);
+  const payload = {
+    name: form.elements.name.value,
+    budget_usd: Number(form.elements.budget_usd.value),
+    allowed_models: models,
+  };
+  const button = document.querySelector("#save-key");
+  button.disabled = true;
+  document.querySelector("#key-form-error").textContent = "";
+  try {
+    if (id) {
+      await request(`/api/admin/keys/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(payload) });
+      keyDialog.close();
+      toast("API key updated.");
+    } else {
+      const result = await request("/api/admin/keys", { method: "POST", body: JSON.stringify(payload) });
+      document.querySelector("#created-secret").textContent = result.secret;
+      keyDialog.close();
+      secretDialog.showModal();
+    }
+    await refreshDashboard();
+  } catch (error) {
+    document.querySelector("#key-form-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function onKeyAction(event) {
+  const button = event.target.closest("[data-action]");
+  if (!button) return;
+  const key = state.keys.find((item) => item.id === button.dataset.id);
+  if (!key) return;
+  const action = button.dataset.action;
+  if (action === "edit") return openKeyDialog(key);
+  if (action === "archive" && !confirm(`Archive “${key.name}”? Its token will stop working immediately.`)) return;
+  const status = action === "pause" ? "paused" : action === "resume" ? "active" : action === "archive" ? "archived" : null;
+  if (!status) return;
+  try {
+    await request(`/api/admin/keys/${encodeURIComponent(key.id)}`, { method: "PATCH", body: JSON.stringify({ status }) });
+    toast(`API key ${status}.`);
+    await refreshDashboard();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function request(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (options.auth !== false && session.accessToken) headers.set("Authorization", `Bearer ${session.accessToken}`);
+  const response = await fetch(path, { ...options, headers });
+  if (response.status === 401 && options.auth !== false && session.refreshToken && path !== "/api/auth/refresh") {
+    const refreshed = await renewSession();
+    if (refreshed) {
+      headers.set("Authorization", `Bearer ${session.accessToken}`);
+      return parseResponse(await fetch(path, { ...options, headers }));
+    }
+  }
+  return parseResponse(response);
+}
+
+async function renewSession() {
+  try {
+    const response = await fetch("/api/auth/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: session.refreshToken }),
+    });
+    if (!response.ok) throw new Error();
+    setSession(await response.json());
+    return true;
+  } catch {
+    clearSession();
+    showLogin();
+    return false;
+  }
+}
+
+async function parseResponse(response) {
+  if (response.status === 204) return null;
+  const value = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(value.error || `Request failed (${response.status}).`);
+  return value;
+}
+
+function setSession(value) {
+  session.accessToken = value.access_token;
+  session.refreshToken = value.refresh_token;
+  session.email = value.email;
+  sessionStorage.setItem("meterkey.access", session.accessToken);
+  sessionStorage.setItem("meterkey.refresh", session.refreshToken);
+}
+
+function clearSession() {
+  session.accessToken = "";
+  session.refreshToken = "";
+  session.email = "";
+  sessionStorage.removeItem("meterkey.access");
+  sessionStorage.removeItem("meterkey.refresh");
+}
+
+function showLogin() {
+  dashboardView.classList.add("hidden");
+  loginView.classList.remove("hidden");
+}
+
+function setLoginError(message) {
+  document.querySelector("#login-error").textContent = message;
+}
+
+function closeSecret() {
+  document.querySelector("#created-secret").textContent = "";
+  secretDialog.close();
+}
+
+function money(value, precise = false) {
+  const amount = Number(value || 0);
+  const digits = precise && amount > 0 && amount < 0.01 ? 5 : 2;
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount);
+}
+
+function number(value) {
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Number(value || 0));
+}
+
+function compactNumber(value) {
+  return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value || 0));
+}
+
+function relativeTime(value) {
+  const seconds = Math.round((Date.now() - new Date(value).getTime()) / 1000);
+  if (seconds < 45) return "Just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  if (seconds < 30 * 86400) return `${Math.floor(seconds / 86400)}d ago`;
+  return new Date(value).toLocaleDateString();
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
+}
+
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const input = document.createElement("textarea");
+    input.value = value;
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.append(input);
+    input.select();
+    document.execCommand("copy");
+    input.remove();
+  }
+}
+
+let toastTimer;
+function toast(message) {
+  const element = document.querySelector("#toast");
+  element.textContent = message;
+  element.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => element.classList.remove("show"), 2800);
+}
+
+boot();

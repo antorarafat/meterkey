@@ -1,0 +1,76 @@
+# Meterkey
+
+Meterkey is a Cloudflare Worker gateway for OpenAI Chat Completions. It issues scoped client keys, applies per-key lifetime budgets and model allowlists, and records token usage and estimated cost in Supabase. The dashboard is served by the same Worker.
+
+## Configure local development
+
+1. Add your values to `.dev.vars` (it is ignored by Git):
+   - `OPENAI_API_KEY`: an OpenAI API key you are authorized to use for this gateway
+   - `SUPABASE_URL`: your Supabase project URL
+   - `SUPABASE_PUBLISHABLE_KEY`: used by the Worker to validate Supabase Auth sessions
+   - `SUPABASE_SECRET_KEY`: server-side database access; never put this in browser code
+   - `ADMIN_EMAIL`: the one Supabase Auth email allowed to manage the dashboard
+2. Create the Supabase Auth user for `ADMIN_EMAIL` in the Supabase dashboard and make sure password sign-in is enabled.
+3. Install dependencies and start the Worker:
+
+   ```sh
+   npm install
+   npm run dev
+   ```
+
+The first database migration is in `supabase/migrations/`. It has already been applied to the Supabase project connected through MCP. The tables have RLS enabled and no browser policies; the Worker accesses them using `SUPABASE_SECRET_KEY`.
+
+## Use a generated key
+
+Sign in to the dashboard with the configured Supabase Auth account and create a key. The full `cfsk_...` token is displayed once; only its SHA-256 hash is stored.
+
+Use the Worker URL with an OpenAI-compatible client:
+
+```sh
+export METERKEY_BASE_URL='https://<your-worker-domain>'
+export METERKEY_API_KEY='cfsk_your_generated_key'
+curl "$METERKEY_BASE_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $METERKEY_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-6.2-sol","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+Set `METERKEY_BASE_URL` to the Worker origin, without the `/v1` suffix. For SDKs, set the base URL to `https://<your-worker-domain>/v1` and the API key to the generated `cfsk_...` token.
+
+## Deploy to Cloudflare
+
+Set `ADMIN_EMAIL` in `.dev.vars` first. For the initial deployment, upload the local secrets with the Worker in one command:
+
+```sh
+npm run deploy -- --secrets-file .dev.vars
+```
+
+Wrangler uploads the values as Worker secrets. For later rotations, use `npx wrangler secret put <NAME>` or update them in the Cloudflare dashboard. Keep the Supabase secret key and OpenAI key in Worker secrets; never add either to frontend code or commit them.
+
+## Scope and accounting
+
+- Supported endpoints: `POST /v1/chat/completions`, `GET /v1/models`, and `GET /v1/models/{model}`.
+- Requests are text-only. Tool calls, images, audio, other OpenAI APIs, and non-standard service tiers are rejected until their costs are accounted for.
+- If a client omits `max_completion_tokens`, the Worker sets it to 1,024; it caps larger requests at 4,096 tokens so it can reserve budget before sending the request.
+- A key’s budget is a lifetime cap. Pausing blocks requests immediately; archiving is permanent.
+- The Worker reserves an upper-bound estimate before forwarding a request, then records the usage returned by OpenAI. Streaming requests ask OpenAI to include usage in the final stream event.
+- The dashboard stores model, token counts, request ID, timestamp, and estimated cost. It does not store prompts or completions.
+- Prices are seeded from the standard-rate table at [OpenAI API pricing](https://developers.openai.com/api/docs/pricing). Rates can change, and office pricing may differ; dashboard spend is an estimate, not the office billing ledger. Update `gateway_model_rates` when rates change.
+- Only priced models returned by `GET /v1/models` using the configured OpenAI key appear in the dashboard.
+
+If your OpenAI key exposes a model that is not in the seeded price table, add its current standard rates in Supabase SQL Editor before creating a key:
+
+```sql
+insert into public.gateway_model_rates (
+  model, input_usd_per_million, output_usd_per_million,
+  cached_input_usd_per_million, source_url
+) values (
+  'model-id', 1.00, 5.00, 0.10, 'https://developers.openai.com/api/docs/pricing'
+)
+on conflict (model) do update set
+  input_usd_per_million = excluded.input_usd_per_million,
+  output_usd_per_million = excluded.output_usd_per_million,
+  cached_input_usd_per_million = excluded.cached_input_usd_per_million,
+  source_url = excluded.source_url,
+  updated_at = now();
+```

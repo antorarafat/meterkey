@@ -1,0 +1,7 @@
+# Copy this template to .dev.vars, then add your credentials there.
+# Do not put secret values in this example file.
+OPENAI_API_KEY=
+SUPABASE_URL=
+SUPABASE_PUBLISHABLE_KEY=
+SUPABASE_SECRET_KEY=
+ADMIN_EMAIL=

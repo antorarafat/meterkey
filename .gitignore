@@ -1,0 +1,13 @@
+# Local secrets
+.dev.vars
+.env
+.env.*
+!.env.example
+
+# Cloudflare local state and dependencies
+.wrangler/
+node_modules/
+dist/
+supabase/.temp/
+.agents/skills/
+skills-lock.json

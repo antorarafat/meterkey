@@ -1,0 +1,699 @@
+const KEY_PREFIX_LENGTH = 14;
+const MAX_REQUEST_BYTES = 1024 * 1024;
+const MAX_OUTPUT_TOKENS = 4096;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const KEY_COLUMNS = "id,name,key_prefix,status,budget_usd,spent_usd,reserved_usd,allowed_models,created_at,updated_at,last_used_at";
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    let response;
+    try {
+      if (url.pathname === "/health") {
+        response = json({ ok: true, service: "openai-usage-gateway" });
+      } else if (url.pathname.startsWith("/api/")) {
+        response = await routeAdmin(request, env, url);
+      } else if (url.pathname.startsWith("/v1/")) {
+        response = await routeOpenAI(request, env, ctx, url);
+      } else {
+        response = await env.ASSETS.fetch(request);
+      }
+    } catch {
+      response = url.pathname.startsWith("/v1/")
+        ? openAIError("The gateway could not complete this request.", 503, "gateway_unavailable")
+        : json({ error: "The gateway could not complete this request." }, 503);
+    }
+
+    if (url.pathname.startsWith("/v1/")) {
+      const headers = new Headers(response.headers);
+      headers.set("Access-Control-Allow-Origin", "*");
+      headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type, OpenAI-Organization, OpenAI-Project");
+      headers.set("Access-Control-Max-Age", "86400");
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+    const secureHeaders = new Headers(response.headers);
+    secureHeaders.set("X-Content-Type-Options", "nosniff");
+    secureHeaders.set("X-Frame-Options", "DENY");
+    secureHeaders.set("Referrer-Policy", "no-referrer");
+    secureHeaders.set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers: secureHeaders });
+  },
+};
+
+async function routeAdmin(request, env, url) {
+  if (url.pathname === "/api/auth/login" && request.method === "POST") {
+    return login(request, env);
+  }
+  if (url.pathname === "/api/auth/refresh" && request.method === "POST") {
+    return refreshSession(request, env);
+  }
+  if (url.pathname === "/api/auth/logout" && request.method === "POST") {
+    const token = bearerToken(request);
+    if (token) {
+      await authFetch(env, "/auth/v1/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => null);
+    }
+    return new Response(null, { status: 204, headers: noStoreHeaders() });
+  }
+  if (url.pathname === "/api/auth/session" && request.method === "GET") {
+    const auth = await requireAdmin(request, env);
+    return auth.response || json({ email: auth.user.email });
+  }
+
+  const auth = await requireAdmin(request, env);
+  if (auth.response) return auth.response;
+
+  if (url.pathname === "/api/admin/overview" && request.method === "GET") {
+    return overview(env);
+  }
+  if (url.pathname === "/api/admin/models" && request.method === "GET") {
+    return adminModels(env);
+  }
+  if (url.pathname === "/api/admin/keys" && request.method === "GET") {
+    return listKeys(env);
+  }
+  if (url.pathname === "/api/admin/keys" && request.method === "POST") {
+    return createKey(request, env);
+  }
+
+  const match = url.pathname.match(/^\/api\/admin\/keys\/([0-9a-f-]{36})$/i);
+  if (match && request.method === "PATCH") {
+    return updateKey(request, env, match[1]);
+  }
+
+  return json({ error: "Not found" }, 404);
+}
+
+async function login(request, env) {
+  if (!env.ADMIN_EMAIL) return json({ error: "Set ADMIN_EMAIL in Worker secrets first." }, 503);
+  const body = await readJson(request, 12_000);
+  if (body.error) return body.error;
+  const email = String(body.value.email || "").trim().toLowerCase();
+  const password = String(body.value.password || "");
+  if (!email || !password) return json({ error: "Email and password are required." }, 400);
+
+  const response = await authFetch(env, "/auth/v1/token?grant_type=password", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+  const session = await response.json().catch(() => ({}));
+  if (!response.ok || !session.access_token) {
+    return json({ error: "Sign-in failed. Check your credentials and Supabase Auth settings." }, 401);
+  }
+  if (String(session.user?.email || "").toLowerCase() !== env.ADMIN_EMAIL.trim().toLowerCase()) {
+    await authFetch(env, "/auth/v1/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    }).catch(() => null);
+    return json({ error: "This account is not allowed to manage the gateway." }, 403);
+  }
+  return json({
+    access_token: session.access_token,
+    refresh_token: session.refresh_token,
+    expires_in: session.expires_in,
+    email: session.user.email,
+  });
+}
+
+async function refreshSession(request, env) {
+  if (!env.ADMIN_EMAIL) return json({ error: "Set ADMIN_EMAIL in Worker secrets first." }, 503);
+  const body = await readJson(request, 12_000);
+  if (body.error) return body.error;
+  const refreshToken = String(body.value.refresh_token || "");
+  if (!refreshToken) return json({ error: "Refresh token is required." }, 400);
+  const response = await authFetch(env, "/auth/v1/token?grant_type=refresh_token", {
+    method: "POST",
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  const session = await response.json().catch(() => ({}));
+  if (!response.ok || !session.access_token) return json({ error: "Session expired. Sign in again." }, 401);
+  if (String(session.user?.email || "").toLowerCase() !== env.ADMIN_EMAIL.trim().toLowerCase()) {
+    return json({ error: "This account is not allowed to manage the gateway." }, 403);
+  }
+  return json({
+    access_token: session.access_token,
+    refresh_token: session.refresh_token,
+    expires_in: session.expires_in,
+    email: session.user.email,
+  });
+}
+
+async function requireAdmin(request, env) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY || !env.ADMIN_EMAIL) {
+    return { response: json({ error: "Dashboard authentication is not configured." }, 503) };
+  }
+  const token = bearerToken(request);
+  if (!token) return { response: json({ error: "Sign in required." }, 401) };
+  const response = await authFetch(env, "/auth/v1/user", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return { response: json({ error: "Session expired. Sign in again." }, 401) };
+  const user = await response.json().catch(() => null);
+  if (!user || String(user.email || "").toLowerCase() !== env.ADMIN_EMAIL.trim().toLowerCase()) {
+    return { response: json({ error: "This account is not allowed to manage the gateway." }, 403) };
+  }
+  return { user };
+}
+
+async function authFetch(env, path, init = {}) {
+  return fetch(`${env.SUPABASE_URL.replace(/\/$/, "")}${path}`, {
+    ...init,
+    headers: {
+      apikey: env.SUPABASE_PUBLISHABLE_KEY,
+      "Content-Type": "application/json",
+      ...init.headers,
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+}
+
+async function routeOpenAI(request, env, ctx, url) {
+  if (request.method === "OPTIONS") return new Response(null, { status: 204 });
+  if (url.pathname === "/v1/models" && request.method === "GET") {
+    const key = await authenticateGatewayKey(request, env);
+    if (key.error) return openAIError(key.error, key.status, "invalid_api_key");
+    const rates = await getRates(env);
+    return json({
+      object: "list",
+      data: rates
+        .filter((rate) => key.row.allowed_models.includes(rate.model))
+        .map((rate) => ({ id: rate.model, object: "model", created: 0, owned_by: "openai" })),
+    });
+  }
+  if (url.pathname.startsWith("/v1/models/") && request.method === "GET") {
+    const key = await authenticateGatewayKey(request, env);
+    if (key.error) return openAIError(key.error, key.status, "invalid_api_key");
+    const model = decodeURIComponent(url.pathname.slice("/v1/models/".length));
+    if (!key.row.allowed_models.includes(model)) return openAIError("The model is not allowed for this API key.", 403, "model_not_allowed");
+    return json({ id: model, object: "model", created: 0, owned_by: "openai" });
+  }
+  if (url.pathname !== "/v1/chat/completions" || request.method !== "POST") {
+    return openAIError("This gateway currently supports POST /v1/chat/completions and GET /v1/models.", 404, "not_found_error");
+  }
+  return proxyChatCompletion(request, env, ctx);
+}
+
+async function authenticateGatewayKey(request, env) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SECRET_KEY) {
+    return { error: "Gateway storage is not configured.", status: 503 };
+  }
+  const token = bearerToken(request);
+  if (!token || !/^cfsk_[A-Za-z0-9_-]{40,}$/.test(token)) {
+    return { error: "Invalid API key.", status: 401 };
+  }
+  const prefix = token.slice(0, KEY_PREFIX_LENGTH);
+  const params = new URLSearchParams({
+    select: "id,key_hash,status,budget_usd,spent_usd,reserved_usd,allowed_models",
+    key_prefix: `eq.${prefix}`,
+    limit: "1",
+  });
+  const result = await databaseFetch(env, `gateway_keys?${params}`);
+  if (!result.ok) return { error: "Gateway storage is temporarily unavailable.", status: 503 };
+  const rows = await result.json().catch(() => []);
+  const row = rows[0];
+  const candidateHash = await sha256(token);
+  if (!row || !(await constantTimeEqual(row.key_hash, candidateHash))) {
+    return { error: "Invalid API key.", status: 401 };
+  }
+  if (row.status !== "active") return { error: "This API key is paused or archived.", status: 403 };
+  return { row };
+}
+
+async function proxyChatCompletion(request, env, ctx) {
+  const keyResult = await authenticateGatewayKey(request, env);
+  if (keyResult.error) return openAIError(keyResult.error, keyResult.status, "invalid_api_key");
+  const key = keyResult.row;
+  const raw = await readBodyCapped(request, MAX_REQUEST_BYTES);
+  if (raw.error) return openAIError(raw.error, raw.status, "invalid_request_error");
+
+  let body;
+  try {
+    body = JSON.parse(raw.text);
+  } catch {
+    return openAIError("Request body must be valid JSON.", 400, "invalid_request_error");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return openAIError("Request body must be a JSON object.", 400, "invalid_request_error");
+  }
+  const model = String(body.model || "");
+  if (!model || !key.allowed_models.includes(model)) {
+    return openAIError("The requested model is not allowed for this API key.", 403, "model_not_allowed");
+  }
+  if (!Array.isArray(body.messages) || body.messages.length === 0 || !body.messages.every(isTextMessage)) {
+    return openAIError("This first version accepts text-only chat messages.", 400, "unsupported_request");
+  }
+  if (body.tools || body.functions || body.function_call || body.tool_choice || body.modalities || body.audio) {
+    return openAIError("Tool and multimodal requests are not enabled because their costs need separate accounting.", 400, "unsupported_request");
+  }
+  if (body.prompt_cache_retention) {
+    return openAIError("Extended prompt-cache retention is not included in budget accounting.", 400, "unsupported_request");
+  }
+  if (body.n !== undefined && Number(body.n) !== 1) {
+    return openAIError("Only one completion per request is enabled for budget accounting.", 400, "unsupported_request");
+  }
+  if (body.service_tier && !["auto", "default"].includes(body.service_tier)) {
+    return openAIError("Only standard model processing is included in budget accounting.", 400, "unsupported_request");
+  }
+  body.service_tier = "default";
+
+  const rateResult = await getRate(env, model);
+  if (!rateResult) return openAIError("No usage price is configured for this model.", 403, "model_not_priced");
+  const requestedOutput = Number(body.max_completion_tokens ?? body.max_tokens ?? 1024);
+  if (!Number.isFinite(requestedOutput) || requestedOutput < 1) {
+    return openAIError("max_completion_tokens must be a positive integer.", 400, "invalid_request_error");
+  }
+  const outputLimit = Math.min(Math.floor(requestedOutput), MAX_OUTPUT_TOKENS);
+  delete body.max_tokens;
+  body.max_completion_tokens = outputLimit;
+  const isStreaming = body.stream === true;
+  if (isStreaming) {
+    body.stream_options = { ...(body.stream_options || {}), include_usage: true };
+  }
+
+  const inputByteCeiling = new TextEncoder().encode(JSON.stringify(body)).length;
+  const reservation = estimateUpperBound(rateResult, inputByteCeiling, outputLimit);
+  const reserved = await databaseRpc(env, "reserve_gateway_budget", {
+    p_key_id: key.id,
+    p_reservation_usd: reservation.toFixed(10),
+  });
+  if (!reserved.ok || reserved.value !== true) {
+    return openAIError("The key is at its budget limit or another request has reserved the remaining budget.", 429, "insufficient_quota");
+  }
+
+  let upstream;
+  try {
+    upstream = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+        "Content-Type": "application/json",
+        Accept: isStreaming ? "text/event-stream" : "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(120_000),
+    });
+  } catch {
+    await releaseReservation(env, key.id, reservation);
+    return openAIError("The upstream OpenAI request failed before a response was received.", 502, "upstream_error");
+  }
+
+  if (!upstream.ok) {
+    await releaseReservation(env, key.id, reservation);
+    return copyUpstream(upstream);
+  }
+
+  const upstreamRequestId = upstream.headers.get("x-request-id");
+  if (isStreaming && upstream.body) {
+    const [clientStream, accountingStream] = upstream.body.tee();
+    ctx.waitUntil(accountForStream(env, accountingStream, { ...key, model }, rateResult, reservation, upstreamRequestId, upstream.status));
+    return copyUpstream(upstream, clientStream);
+  }
+
+  const payload = await upstream.clone().json().catch(() => null);
+  const usage = payload?.usage || null;
+  const actual = usage
+    ? usageCost(rateResult, usage)
+    : { input: 0, output: 0, cached: 0, cost: reservation };
+  await finalizeReservation(env, key.id, reservation, actual, model, upstreamRequestId, upstream.status);
+  return copyUpstream(upstream);
+}
+
+function isTextMessage(message) {
+  if (!message || typeof message !== "object") return false;
+  const content = message.content;
+  if (typeof content === "string") return true;
+  return Array.isArray(content) && content.every((part) => part && part.type === "text" && typeof part.text === "string");
+}
+
+function estimateUpperBound(rate, inputByteCeiling, outputTokenCeiling) {
+  const input = Number(rate.input_usd_per_million) * inputByteCeiling;
+  const output = Number(rate.output_usd_per_million) * outputTokenCeiling;
+  return Math.max(0.00000001, ((input + output) / 1_000_000) * 1.05);
+}
+
+function usageCost(rate, usage) {
+  const input = Math.max(0, Number(usage.prompt_tokens ?? usage.input_tokens ?? 0) || 0);
+  const output = Math.max(0, Number(usage.completion_tokens ?? usage.output_tokens ?? 0) || 0);
+  const details = usage.prompt_tokens_details || usage.input_tokens_details || {};
+  const cached = Math.min(input, Math.max(0, Number(details.cached_tokens || 0) || 0));
+  const regularInputRate = Number(rate.input_usd_per_million);
+  const cachedInputRate = Number(rate.cached_input_usd_per_million);
+  const cost = (input * regularInputRate + output * Number(rate.output_usd_per_million) - cached * (regularInputRate - cachedInputRate)) / 1_000_000;
+  return { input, output, cached, cost: Math.max(0, cost) };
+}
+
+async function accountForStream(env, stream, key, rate, reservation, requestId, statusCode) {
+  let usage = null;
+  try {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let pending = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      pending += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() || "";
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === "[DONE]") continue;
+        try {
+          const event = JSON.parse(data);
+          if (event.usage) usage = event.usage;
+        } catch {
+          // Ignore non-JSON SSE events while retaining the stream for the client.
+        }
+      }
+      if (done) break;
+    }
+    if (pending.startsWith("data:")) {
+      const data = pending.slice(5).trim();
+      if (data && data !== "[DONE]") {
+        try {
+          const event = JSON.parse(data);
+          if (event.usage) usage = event.usage;
+        } catch {
+          // A final incomplete SSE line does not change the client stream.
+        }
+      }
+    }
+  } catch {
+    // A disconnected or malformed stream is charged at the reserved ceiling below.
+  }
+  const actual = usage ? usageCost(rate, usage) : { input: 0, output: 0, cached: 0, cost: reservation };
+  await finalizeReservation(env, key.id, reservation, actual, key.model, requestId, statusCode);
+}
+
+async function releaseReservation(env, keyId, reservation) {
+  const result = await databaseRpc(env, "release_gateway_budget", {
+    p_key_id: keyId,
+    p_reservation_usd: reservation.toFixed(10),
+  });
+  return result.ok;
+}
+
+async function finalizeReservation(env, keyId, reservation, usage, model, requestId, statusCode) {
+  const result = await databaseRpc(env, "finalize_gateway_usage", {
+    p_key_id: keyId,
+    p_reservation_usd: reservation.toFixed(10),
+    p_actual_cost_usd: Math.max(0, usage.cost).toFixed(10),
+    p_model: model,
+    p_endpoint: "/v1/chat/completions",
+    p_input_tokens: usage.input,
+    p_output_tokens: usage.output,
+    p_cached_input_tokens: usage.cached,
+    p_status_code: statusCode,
+    p_upstream_request_id: requestId,
+  });
+  return result.ok;
+}
+
+async function listKeys(env) {
+  const params = new URLSearchParams({ select: KEY_COLUMNS, order: "created_at.desc" });
+  const result = await databaseFetch(env, `gateway_keys?${params}`);
+  if (!result.ok) return json({ error: "Could not load API keys." }, 503);
+  return json(await result.json());
+}
+
+async function createKey(request, env) {
+  const body = await readJson(request, 20_000);
+  if (body.error) return body.error;
+  const name = String(body.value.name || "").trim();
+  const budget = Number(body.value.budget_usd);
+  const models = normalizeModels(body.value.allowed_models);
+  if (name.length < 1 || name.length > 80) return json({ error: "Name must be 1 to 80 characters." }, 400);
+  if (!Number.isFinite(budget) || budget < 0.01 || budget > 1_000_000) return json({ error: "Budget must be between $0.01 and $1,000,000." }, 400);
+  if (models.length === 0) return json({ error: "Select at least one model." }, 400);
+  if (!(await modelsArePriced(env, models))) return json({ error: "One or more selected models do not have configured prices." }, 400);
+
+  const secret = await newGatewayKey();
+  const row = {
+    name,
+    key_prefix: secret.slice(0, KEY_PREFIX_LENGTH),
+    key_hash: await sha256(secret),
+    status: "active",
+    budget_usd: budget.toFixed(10),
+    allowed_models: models,
+  };
+  const params = new URLSearchParams({ select: KEY_COLUMNS });
+  const result = await databaseFetch(env, `gateway_keys?${params}`, {
+    method: "POST",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify(row),
+  });
+  if (!result.ok) return json({ error: "Could not create the API key." }, 503);
+  const created = (await result.json())[0];
+  return json({ key: created, secret }, 201);
+}
+
+async function updateKey(request, env, id) {
+  const body = await readJson(request, 20_000);
+  if (body.error) return body.error;
+  const currentResult = await databaseFetch(env, `gateway_keys?select=${KEY_COLUMNS}&id=eq.${encodeURIComponent(id)}&limit=1`);
+  if (!currentResult.ok) return json({ error: "Could not load the API key." }, 503);
+  const current = (await currentResult.json())[0];
+  if (!current) return json({ error: "API key not found." }, 404);
+
+  const patch = {};
+  if (body.value.name !== undefined) {
+    const name = String(body.value.name).trim();
+    if (name.length < 1 || name.length > 80) return json({ error: "Name must be 1 to 80 characters." }, 400);
+    patch.name = name;
+  }
+  if (body.value.budget_usd !== undefined) {
+    const budget = Number(body.value.budget_usd);
+    const minimum = Number(current.spent_usd) + Number(current.reserved_usd);
+    if (!Number.isFinite(budget) || budget < 0.01 || budget > 1_000_000 || budget < minimum) {
+      return json({ error: `Budget must be at least current usage and reservations ($${minimum.toFixed(4)}).` }, 400);
+    }
+    patch.budget_usd = budget.toFixed(10);
+  }
+  if (body.value.allowed_models !== undefined) {
+    const models = normalizeModels(body.value.allowed_models);
+    if (models.length === 0) return json({ error: "Keep at least one model enabled." }, 400);
+    if (!(await modelsArePriced(env, models))) return json({ error: "One or more selected models do not have configured prices." }, 400);
+    patch.allowed_models = models;
+  }
+  if (body.value.status !== undefined) {
+    const status = String(body.value.status);
+    if (!["active", "paused", "archived"].includes(status)) return json({ error: "Invalid API key status." }, 400);
+    if (current.status === "archived" && status !== "archived") return json({ error: "Archived keys cannot be reactivated." }, 409);
+    patch.status = status;
+  }
+  if (Object.keys(patch).length === 0) return json({ error: "No changes supplied." }, 400);
+  patch.updated_at = new Date().toISOString();
+
+  const result = await databaseFetch(env, `gateway_keys?id=eq.${encodeURIComponent(id)}&select=${KEY_COLUMNS}`, {
+    method: "PATCH",
+    headers: { Prefer: "return=representation" },
+    body: JSON.stringify(patch),
+  });
+  if (!result.ok) return json({ error: "Could not update the API key." }, 503);
+  return json((await result.json())[0] || null);
+}
+
+async function overview(env) {
+  const now = new Date();
+  const since = new Date(now.getTime() - 30 * DAY_MS).toISOString();
+  const keyParams = new URLSearchParams({ select: KEY_COLUMNS, order: "created_at.desc" });
+  const eventParams = new URLSearchParams({
+    select: "id,key_id,model,input_tokens,output_tokens,cached_input_tokens,cost_usd,created_at",
+    created_at: `gte.${since}`,
+    order: "created_at.desc",
+    limit: "1000",
+  });
+  const [keysResponse, eventsResponse] = await Promise.all([
+    databaseFetch(env, `gateway_keys?${keyParams}`),
+    databaseFetch(env, `gateway_usage_events?${eventParams}`),
+  ]);
+  if (!keysResponse.ok || !eventsResponse.ok) return json({ error: "Could not load usage data." }, 503);
+  const keys = await keysResponse.json();
+  const events = await eventsResponse.json();
+  const daily = new Map();
+  for (const event of events) {
+    const day = event.created_at.slice(0, 10);
+    const current = daily.get(day) || { day, requests: 0, cost_usd: 0, tokens: 0 };
+    current.requests += 1;
+    current.cost_usd += Number(event.cost_usd);
+    current.tokens += Number(event.input_tokens) + Number(event.output_tokens);
+    daily.set(day, current);
+  }
+  return json({
+    keys,
+    events,
+    daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
+    summary: {
+      total_keys: keys.length,
+      active_keys: keys.filter((key) => key.status === "active").length,
+      total_spent_usd: keys.reduce((sum, key) => sum + Number(key.spent_usd), 0),
+      total_budget_usd: keys.reduce((sum, key) => sum + Number(key.budget_usd), 0),
+      requests_30d: events.length,
+      tokens_30d: events.reduce((sum, event) => sum + Number(event.input_tokens) + Number(event.output_tokens), 0),
+    },
+    event_limit: 1000,
+    pricing_source: "https://developers.openai.com/api/docs/pricing",
+  });
+}
+
+async function adminModels(env) {
+  const [rates, response] = await Promise.all([
+    getRates(env),
+    fetch("https://api.openai.com/v1/models", {
+      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` },
+      signal: AbortSignal.timeout(15_000),
+    }).catch(() => null),
+  ]);
+  if (!response?.ok) return json({ error: "Could not load models available to the configured OpenAI key." }, 502);
+  const modelData = await response.json().catch(() => ({}));
+  const available = new Set((modelData.data || []).map((model) => model.id));
+  return json({
+    models: rates.filter((rate) => available.has(rate.model)),
+    pricing_source: rates[0]?.source_url || "https://developers.openai.com/api/docs/pricing",
+  });
+}
+
+async function modelsArePriced(env, models) {
+  const rates = await getRates(env);
+  const known = new Set(rates.map((rate) => rate.model));
+  return models.every((model) => known.has(model));
+}
+
+function normalizeModels(models) {
+  if (!Array.isArray(models)) return [];
+  return [...new Set(models.map((model) => String(model).trim()).filter((model) => model && model.length <= 120))];
+}
+
+async function getRates(env) {
+  const params = new URLSearchParams({
+    select: "model,input_usd_per_million,output_usd_per_million,cached_input_usd_per_million,source_url,updated_at",
+    order: "model.asc",
+  });
+  const response = await databaseFetch(env, `gateway_model_rates?${params}`);
+  if (!response.ok) throw new Error("model rates unavailable");
+  return response.json();
+}
+
+async function getRate(env, model) {
+  const params = new URLSearchParams({
+    select: "model,input_usd_per_million,output_usd_per_million,cached_input_usd_per_million,source_url,updated_at",
+    model: `eq.${model}`,
+    limit: "1",
+  });
+  const response = await databaseFetch(env, `gateway_model_rates?${params}`);
+  if (!response.ok) return null;
+  return (await response.json())[0] || null;
+}
+
+async function databaseFetch(env, path, init = {}) {
+  try {
+    return await fetch(`${env.SUPABASE_URL.replace(/\/$/, "")}/rest/v1/${path}`, {
+      ...init,
+      headers: {
+        apikey: env.SUPABASE_SECRET_KEY,
+        "Content-Type": "application/json",
+        ...init.headers,
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    return new Response(null, { status: 503 });
+  }
+}
+
+async function databaseRpc(env, name, args) {
+  const response = await databaseFetch(env, `rpc/${name}`, { method: "POST", body: JSON.stringify(args) });
+  if (!response.ok) return { ok: false };
+  if (name === "reserve_gateway_budget") return { ok: true, value: await response.json().catch(() => false) };
+  return { ok: true };
+}
+
+async function readJson(request, maxBytes) {
+  const result = await readBodyCapped(request, maxBytes);
+  if (result.error) return { error: json({ error: result.error }, result.status) };
+  try {
+    const value = JSON.parse(result.text);
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+    return { value };
+  } catch {
+    return { error: json({ error: "Request body must be a JSON object." }, 400) };
+  }
+}
+
+async function readBodyCapped(request, maxBytes) {
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > maxBytes) return { error: "Request body is too large.", status: 413 };
+  if (!request.body) return { text: "" };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return { error: "Request body is too large.", status: 413 };
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { text: new TextDecoder().decode(bytes) };
+}
+
+async function newGatewayKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return `cfsk_${btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "")}`;
+}
+
+async function sha256(value) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function constantTimeEqual(left, right) {
+  if (typeof left !== "string" || left.length !== right.length) return false;
+  let difference = 0;
+  for (let i = 0; i < left.length; i += 1) difference |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return difference === 0;
+}
+
+function bearerToken(request) {
+  const match = request.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i);
+  return match?.[1]?.trim() || "";
+}
+
+function copyUpstream(response, body = response.body) {
+  const headers = new Headers();
+  for (const name of ["content-type", "cache-control", "x-request-id", "openai-processing-ms"]) {
+    const value = response.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  headers.set("Cache-Control", "no-store");
+  return new Response(body, { status: response.status, statusText: response.statusText, headers });
+}
+
+function openAIError(message, status, code) {
+  return json({ error: { message, type: status === 401 ? "authentication_error" : "invalid_request_error", code } }, status);
+}
+
+function noStoreHeaders() {
+  return { "Cache-Control": "no-store" };
+}
+
+function json(value, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...noStoreHeaders() },
+  });
+}
