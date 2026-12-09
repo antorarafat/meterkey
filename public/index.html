@@ -33,6 +33,7 @@
       <header class="topbar">
         <a class="brand-lockup" href="/" aria-label="Meterkey home"><span>meterkey</span></a>
         <div class="topbar-right">
+          <button id="open-connect" class="button ghost small">Connect</button>
           <span class="connection"><span class="status-dot"></span> Gateway connected</span>
           <span id="signed-in-email" class="signed-email"></span>
           <button id="sign-out" class="button ghost small">Sign out</button>
@@ -45,7 +46,7 @@
           <h1>Your usage, <em>under control.</em></h1>
           <p class="muted">Issue scoped keys, set recurring budgets, and track token usage as it happens.</p>
         </div>
-        <button id="new-key" class="button primary">Create API key</button>
+        <div class="heading-actions"><button id="new-key" class="button primary">Create API key</button></div>
       </section>
 
       <section class="stat-grid" aria-label="Usage summary">
@@ -79,27 +80,6 @@
           </div>
           <div id="usage-chart" class="usage-chart" aria-label="Daily estimated spend chart"></div>
           <div class="chart-axis"><span>14 days ago</span><span>Today</span></div>
-        </article>
-        <article class="panel quickstart-panel">
-          <div class="panel-heading"><div><div class="eyebrow">CONNECTION GUIDE</div><h2>Connect an app or agent</h2></div></div>
-          <p class="muted">Use a Meterkey token. Your OpenAI credential stays in the Worker.</p>
-          <div class="connect-block">
-            <div class="connect-label">OpenAI compatible clients</div>
-            <div class="code-block"><span class="code-label">BASE URL</span><code id="base-url"></code><button class="copy-mini" data-copy="base-url">Copy</button></div>
-            <div class="code-block"><span class="code-label">API KEY</span><code>cfsk_… (the key shown once at creation)</code></div>
-            <pre class="config-snippet"><code id="environment-config"></code></pre>
-            <button class="copy-config" data-copy="environment-config">Copy environment setup</button>
-          </div>
-          <div class="connect-block">
-            <div class="connect-label">Codex MCP</div>
-            <p class="connect-description">Adds Meterkey’s budgeted <code>chat_completion</code> tool to Codex. Codex’s own model selection stays separate.</p>
-            <div class="code-block"><span class="code-label">SERVER</span><code id="mcp-url"></code><button class="copy-mini" data-copy="mcp-url">Copy</button></div>
-            <pre class="config-snippet"><code id="codex-config"></code></pre>
-            <button class="copy-config" data-copy="codex-config">Copy Codex config</button>
-            <pre class="config-snippet"><code id="codex-env"></code></pre>
-            <button class="copy-config" data-copy="codex-env">Copy token environment setup</button>
-          </div>
-          <p class="connect-hint">Set <code>METERKEY_API_KEY</code> in your shell before starting Codex. The same MCP URL and bearer token work in other Streamable HTTP MCP clients.</p>
         </article>
       </section>
 
@@ -156,6 +136,43 @@
       </footer>
     </div>
 
+    <dialog id="connect-dialog" class="dialog connect-dialog" aria-labelledby="connect-title">
+      <div class="connect-dialog-card">
+        <div class="dialog-top"><div><div class="eyebrow">PROJECT CONNECTION</div><h2 id="connect-title">Connect your app</h2><p class="muted connect-lead">Choose a client to get its endpoint and setup snippet.</p></div><button type="button" class="button ghost small" data-close-connect>Close</button></div>
+        <label class="connect-key-field">Meterkey API key<div class="connect-key-control"><input id="connect-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a cfsk_ key or create one now" /><button id="toggle-connect-key" class="button ghost small" type="button">Show</button></div><span>Keys are stored as hashes. Paste a saved token, or create a key to fill it automatically. This value stays in the current browser session only.</span></label>
+        <div class="connect-tabs" role="tablist" aria-label="Connection type">
+          <button id="connect-tab-app" class="connect-tab active" role="tab" aria-selected="true" aria-controls="connect-panel-app">App frameworks</button>
+          <button id="connect-tab-mcp" class="connect-tab" role="tab" aria-selected="false" aria-controls="connect-panel-mcp">MCP</button>
+        </div>
+        <section id="connect-panel-app" class="connect-panel" role="tabpanel" aria-labelledby="connect-tab-app">
+          <div class="connect-select-row">
+            <label>Client<select id="connect-client"><option value="env">Environment variables</option><option value="python">Python</option><option value="javascript">JavaScript / TypeScript</option><option value="curl">cURL</option></select></label>
+          </div>
+          <div class="connect-values">
+            <div class="connect-value"><span>Base URL</span><code id="connect-api-url"></code><button class="copy-mini" data-copy="connect-api-url">Copy</button></div>
+          </div>
+          <pre class="connect-snippet"><code id="connect-app-snippet"></code></pre>
+          <div class="connect-footer"><span id="connect-app-hint" class="muted">The OpenAI key remains inside the Worker.</span><button class="button secondary small" data-copy="connect-app-snippet">Copy setup</button></div>
+        </section>
+        <section id="connect-panel-mcp" class="connect-panel hidden" role="tabpanel" aria-labelledby="connect-tab-mcp">
+          <div class="connect-select-row">
+            <label>Client<select id="connect-mcp-client"><option value="codex">Codex</option><option value="other">Other MCP client</option></select></label>
+          </div>
+          <div class="connect-values">
+            <div class="connect-value"><span>Server URL</span><code id="connect-mcp-url"></code><button class="copy-mini" data-copy="connect-mcp-url">Copy</button></div>
+            <div class="connect-value"><span>Authorization</span><code>Bearer &lt;Meterkey API key&gt;</code></div>
+          </div>
+          <pre class="connect-snippet compact"><code id="connect-mcp-snippet"></code></pre>
+          <div class="connect-footer"><span id="connect-mcp-hint" class="muted">This adds Meterkey’s budgeted chat completion tool to Codex.</span><button id="connect-mcp-panel-copy" class="button secondary small" data-copy="connect-mcp-snippet">Copy Codex config</button></div>
+          <div id="connect-mcp-token-setup">
+            <pre class="connect-snippet compact"><code id="connect-mcp-env-snippet"></code></pre>
+            <div class="connect-footer"><span class="muted">Run this in your shell before starting Codex.</span><button class="button secondary small" data-copy="connect-mcp-env-snippet">Copy token setup</button></div>
+          </div>
+        </section>
+        <div class="connect-dialog-bottom"><span>Only the Meterkey key is used by your client. Never paste your office OpenAI key here.</span><button type="button" class="button primary small" data-close-connect>Done</button></div>
+      </div>
+    </dialog>
+
     <dialog id="key-dialog" class="dialog">
       <form id="key-form" class="dialog-card">
         <div class="dialog-top"><div><div class="eyebrow">KEY CONFIGURATION</div><h2 id="key-dialog-title">Create API key</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button></div>
@@ -179,10 +196,10 @@
     <dialog id="secret-dialog" class="dialog">
       <div class="dialog-card secret-card">
         <div class="dialog-top"><div><div class="eyebrow">COPY THIS KEY NOW</div><h2>Key created.</h2></div><button type="button" class="icon-button" data-close-secret aria-label="Close">×</button></div>
-        <p class="muted">This secret is displayed once. Meterkey stores only its SHA-256 hash.</p>
+        <p class="muted">Meterkey stores only the SHA-256 hash. You can connect this key directly while the dashboard stays open.</p>
         <div class="secret-box"><code id="created-secret"></code><button id="copy-secret" class="button secondary">Copy key</button></div>
         <div class="quick-note"><span>Anyone with this token can call the models and spend allowed by its budget. Store it like a password.</span></div>
-        <div class="dialog-actions"><button id="done-secret" class="button primary">I saved it</button></div>
+        <div class="dialog-actions"><button id="done-secret" class="button ghost">I saved it</button><button id="connect-created-key" class="button primary">Connect this key</button></div>
       </div>
     </dialog>
 

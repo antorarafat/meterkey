@@ -4,17 +4,31 @@ const session = {
   email: "",
 };
 
-const state = { keys: [], events: [], daily: [], models: [], modelLoadError: false, summary: {}, filter: "all" };
+const state = { keys: [], events: [], daily: [], models: [], modelLoadError: false, summary: {}, filter: "all", connectTab: "app", connectionSecret: "", connectionModels: [] };
 const loginView = document.querySelector("#login-view");
 const dashboardView = document.querySelector("#dashboard-view");
 const keyDialog = document.querySelector("#key-dialog");
 const secretDialog = document.querySelector("#secret-dialog");
 
-document.querySelector("#base-url").textContent = `${location.origin}/v1`;
-document.querySelector("#mcp-url").textContent = `${location.origin}/mcp`;
-document.querySelector("#environment-config").textContent = `export OPENAI_BASE_URL="${location.origin}/v1"\nexport OPENAI_API_KEY="cfsk_your_generated_key"`;
-document.querySelector("#codex-config").textContent = `[mcp_servers.meterkey]\nurl = "${location.origin}/mcp"\nbearer_token_env_var = "METERKEY_API_KEY"`;
-document.querySelector("#codex-env").textContent = `export METERKEY_API_KEY="cfsk_your_generated_key"`;
+renderConnectSnippets();
+document.querySelector("#open-connect").addEventListener("click", openConnectDialog);
+document.querySelectorAll("[data-close-connect]").forEach((button) => button.addEventListener("click", () => document.querySelector("#connect-dialog").close()));
+document.querySelector("#connect-tab-app").addEventListener("click", () => setConnectTab("app"));
+document.querySelector("#connect-tab-mcp").addEventListener("click", () => setConnectTab("mcp"));
+document.querySelector("#connect-client").addEventListener("change", renderConnectSnippets);
+document.querySelector("#connect-mcp-client").addEventListener("change", renderConnectSnippets);
+document.querySelector("#connect-api-key").addEventListener("input", (event) => {
+  if (event.currentTarget.value !== state.connectionSecret) {
+    state.connectionSecret = "";
+    state.connectionModels = [];
+  }
+  renderConnectSnippets();
+});
+document.querySelector("#toggle-connect-key").addEventListener("click", toggleConnectKeyVisibility);
+document.querySelector("#connect-created-key").addEventListener("click", () => {
+  closeSecret();
+  openConnectDialog();
+});
 document.querySelector("#refresh-models").addEventListener("click", refreshModels);
 document.querySelector("input[name=budget_unlimited]").addEventListener("change", updateBudgetFields);
 
@@ -37,6 +51,10 @@ document.querySelector("#login-form").addEventListener("submit", async (event) =
 
 document.querySelector("#sign-out").addEventListener("click", async () => {
   await request("/api/auth/logout", { method: "POST" }).catch(() => null);
+  state.connectionSecret = "";
+  state.connectionModels = [];
+  document.querySelector("#connect-api-key").value = "";
+  renderConnectSnippets();
   clearSession();
   showLogin();
 });
@@ -95,6 +113,7 @@ async function refreshDashboard() {
     state.summary = overview.summary || {};
     state.models = modelResult.status === "fulfilled" ? modelResult.value.models || [] : [];
     state.modelLoadError = modelResult.status === "rejected";
+    renderConnectSnippets();
     renderDashboard();
     if (modelResult.status === "rejected") toast(modelResult.reason.message || "Could not load available models.");
   } catch (error) {
@@ -114,6 +133,72 @@ function renderDashboard() {
   renderActivity();
   renderChart();
   renderAvailableModels();
+}
+
+function openConnectDialog() {
+  const dialog = document.querySelector("#connect-dialog");
+  if (state.connectionSecret && !document.querySelector("#connect-api-key").value) {
+    document.querySelector("#connect-api-key").value = state.connectionSecret;
+  }
+  renderConnectSnippets();
+  if (!dialog.open) dialog.showModal();
+}
+
+function setConnectTab(tab) {
+  state.connectTab = tab;
+  const appSelected = tab === "app";
+  document.querySelector("#connect-tab-app").classList.toggle("active", appSelected);
+  document.querySelector("#connect-tab-app").setAttribute("aria-selected", String(appSelected));
+  document.querySelector("#connect-tab-mcp").classList.toggle("active", !appSelected);
+  document.querySelector("#connect-tab-mcp").setAttribute("aria-selected", String(!appSelected));
+  document.querySelector("#connect-panel-app").classList.toggle("hidden", !appSelected);
+  document.querySelector("#connect-panel-mcp").classList.toggle("hidden", appSelected);
+}
+
+function toggleConnectKeyVisibility() {
+  const input = document.querySelector("#connect-api-key");
+  const button = document.querySelector("#toggle-connect-key");
+  const visible = input.type === "password";
+  input.type = visible ? "text" : "password";
+  button.textContent = visible ? "Hide" : "Show";
+}
+
+function renderConnectSnippets() {
+  const apiUrl = `${location.origin}/v1`;
+  const mcpUrl = `${location.origin}/mcp`;
+  const token = document.querySelector("#connect-api-key")?.value || "cfsk_your_generated_key";
+  const model = state.connectionModels[0] || "your-allowed-model";
+  document.querySelector("#connect-api-url").textContent = apiUrl;
+  document.querySelector("#connect-mcp-url").textContent = mcpUrl;
+
+  const client = document.querySelector("#connect-client").value;
+  const appSnippets = {
+    env: `export OPENAI_BASE_URL='${apiUrl}'\nexport OPENAI_API_KEY='${token}'\n\n# Use these variables with any OpenAI-compatible client.`,
+    python: `from openai import OpenAI\n\nclient = OpenAI(\n    api_key="${token}",\n    base_url="${apiUrl}",\n)\n\nresponse = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(response.choices[0].message.content)`,
+    javascript: `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  apiKey: "${token}",\n  baseURL: "${apiUrl}",\n});\n\nconst response = await client.chat.completions.create({\n  model: "${model}",\n  messages: [{ role: "user", content: "Hello" }],\n});\nconsole.log(response.choices[0].message.content);`,
+    curl: `curl '${apiUrl}/chat/completions' \\\n  -H 'Authorization: Bearer ${token}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"Hello"}]}'`,
+  };
+  document.querySelector("#connect-app-snippet").textContent = appSnippets[client] || appSnippets.env;
+  document.querySelector("#connect-app-hint").textContent = state.connectionModels.length
+    ? `The OpenAI key stays inside the Worker. This key allows ${state.connectionModels.join(", ")}.`
+    : "The OpenAI key stays inside the Worker. Replace the model with one allowed for this Meterkey key.";
+
+  const mcpClient = document.querySelector("#connect-mcp-client").value;
+  const mcpTokenSetup = document.querySelector("#connect-mcp-token-setup");
+  const mcpConfigCopy = document.querySelector("#connect-mcp-panel-copy");
+  if (mcpClient === "codex") {
+    document.querySelector("#connect-mcp-snippet").textContent = `[mcp_servers.meterkey]\nurl = "${mcpUrl}"\nbearer_token_env_var = "METERKEY_API_KEY"`;
+    document.querySelector("#connect-mcp-env-snippet").textContent = `export METERKEY_API_KEY='${token}'`;
+    mcpTokenSetup.classList.remove("hidden");
+    document.querySelector("#connect-mcp-hint").textContent = "Codex gets Meterkey’s budgeted chat completion tool. Its own model selection stays separate.";
+    mcpConfigCopy.textContent = "Copy Codex config";
+  } else {
+    document.querySelector("#connect-mcp-snippet").textContent = `Transport: Streamable HTTP\nServer URL: ${mcpUrl}\nAuthorization header: Bearer ${token}\n\nSelect Streamable HTTP in your MCP client, then enter the server URL and authorization header.`;
+    document.querySelector("#connect-mcp-env-snippet").textContent = "";
+    mcpTokenSetup.classList.add("hidden");
+    document.querySelector("#connect-mcp-hint").textContent = "For clients with separate fields, use the URL and bearer authorization shown above.";
+    mcpConfigCopy.textContent = "Copy connection details";
+  }
 }
 
 function renderKeys() {
@@ -290,6 +375,12 @@ async function saveKey(event) {
       toast("API key updated.");
     } else {
       const result = await request("/api/admin/keys", { method: "POST", body: JSON.stringify(payload) });
+      state.connectionSecret = result.secret;
+      state.connectionModels = result.key?.allowed_models || models;
+      document.querySelector("#connect-api-key").value = result.secret;
+      document.querySelector("#connect-api-key").type = "password";
+      document.querySelector("#toggle-connect-key").textContent = "Show";
+      renderConnectSnippets();
       document.querySelector("#created-secret").textContent = result.secret;
       keyDialog.close();
       secretDialog.showModal();

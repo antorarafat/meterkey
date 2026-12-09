@@ -37,7 +37,9 @@ docker compose down
 
 ## Use a generated key
 
-Sign in to the dashboard with the configured Supabase Auth account and create a key. The full `cfsk_...` token is displayed once; only its SHA-256 hash is stored.
+Sign in to the dashboard with the configured Supabase Auth account and create a key. The full `cfsk_...` token is shown at creation; only its SHA-256 hash is stored. A newly created token remains in browser memory until refresh or sign-out so you can copy connection snippets. Existing keys cannot be recovered, so paste the token you saved.
+
+Use the dashboard’s **Connect** dialog to choose an OpenAI-compatible client or an MCP client. It fills in the Worker endpoints and copies setup snippets for environment variables, Python, JavaScript, cURL, Codex, or a generic Streamable HTTP MCP client.
 
 Use the generated key with an OpenAI-compatible client:
 
