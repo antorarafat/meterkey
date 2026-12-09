@@ -57,7 +57,6 @@ document.querySelector("#connect-created-key").addEventListener("click", () => {
   closeSecret();
   openConnectDialog();
 });
-document.querySelector("#refresh-models").addEventListener("click", refreshModels);
 document.querySelector("#usage-from").addEventListener("change", loadUsage);
 document.querySelector("#usage-to").addEventListener("change", loadUsage);
 document.querySelector("#usage-key").addEventListener("change", loadUsage);
@@ -183,7 +182,6 @@ function renderDashboard() {
   renderKeys();
   renderActivity();
   renderChart();
-  renderAvailableModels();
 }
 
 function setDefaultUsageDates() {
@@ -591,36 +589,6 @@ function filterModelOptions() {
     if (matches) visible += 1;
   });
   document.querySelector("#model-filter-empty").classList.toggle("hidden", !query || visible > 0 || state.models.length === 0);
-}
-
-function renderAvailableModels() {
-  const container = document.querySelector("#available-models");
-  const empty = document.querySelector("#available-models-empty");
-  document.querySelector("#model-count").textContent = number(state.models.length);
-  empty.classList.toggle("hidden", state.models.length > 0 || !state.modelLoadError);
-  container.innerHTML = state.models.map((model) => {
-    const detail = model.priced
-      ? `$${Number(model.input_usd_per_million)} input · $${Number(model.cached_input_usd_per_million)} cached · $${Number(model.output_usd_per_million)} output / 1M tokens`
-      : "No Meterkey price configured";
-    return `<article class="available-model"><div><strong>${escapeHtml(model.model)}</strong><span>${detail}</span></div><span class="model-state${model.priced ? " metered" : " unpriced"}">${model.priced ? "Metered" : "Unavailable"}</span></article>`;
-  }).join("");
-}
-
-async function refreshModels() {
-  const button = document.querySelector("#refresh-models");
-  button.disabled = true;
-  try {
-    await loadModels();
-    renderAvailableModels();
-    renderUsageFilters();
-    toast(`Loaded ${state.models.length} models from OpenAI.`);
-  } catch (error) {
-    state.modelLoadError = true;
-    renderAvailableModels();
-    toast(error.message || "Could not refresh models.");
-  } finally {
-    button.disabled = false;
-  }
 }
 
 async function loadKeyModels() {

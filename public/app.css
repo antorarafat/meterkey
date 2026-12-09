@@ -196,17 +196,6 @@ button { color: inherit; }
 .quick-note { display: flex; align-items: flex-start; gap: 9px; margin-top: 12px; color: var(--muted); font-size: 10px; }
 .quick-note > span:first-child { display: block; }
 
-.models-panel { margin-top: 14px; padding: 19px 20px; }
-.models-heading { margin-bottom: 6px; }
-.model-intro { margin: 4px 0 13px; font-size: 11px; }
-.available-models { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.available-model { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 11px 12px; border: 1px solid var(--border); border-radius: 7px; }
-.available-model > div { display: grid; min-width: 0; gap: 3px; }
-.available-model strong { overflow: hidden; color: #262626; font: 10px var(--mono); text-overflow: ellipsis; }
-.available-model > div > span { color: var(--muted); font-size: 10px; }
-.model-state { flex: none; padding: 3px 7px; border: 1px solid var(--green-border); border-radius: 20px; background: var(--green-soft); color: var(--green); font-size: 9px; }
-.model-state.unpriced { border-color: var(--border); background: var(--surface-subtle); color: var(--muted); }
-
 .keys-panel,
 .activity-panel { margin-top: 14px; padding: 19px 20px; }
 .keys-heading { margin-bottom: 15px; }
@@ -410,7 +399,6 @@ select.key-control,
   .usage-filter-fields > button { justify-self: start; }
   .stat-grid { grid-template-columns: repeat(2, 1fr); }
   .content-grid { grid-template-columns: 1fr; }
-  .available-models { grid-template-columns: 1fr; }
   .keys-table { min-width: 790px; }
   .activity-table { min-width: 610px; }
   .app-footer { flex-direction: column; }
@@ -433,10 +421,6 @@ select.key-control,
   .filter { padding: 5px 7px; }
   .keys-heading { align-items: flex-start; flex-direction: column; }
   .activity-panel .panel-heading { align-items: flex-start; flex-direction: column; gap: 5px; }
-  .models-panel { padding: 15px 13px; }
-  .models-heading { align-items: flex-start; flex-direction: column; gap: 9px; }
-  .models-heading h2 { font-size: 15px; }
-  .models-heading > .button { align-self: flex-start; }
   .model-options { grid-template-columns: 1fr; }
   .key-settings-grid, .key-budget-fields { grid-template-columns: 1fr; }
   .dialog-card { padding: 19px; }
