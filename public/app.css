@@ -348,8 +348,12 @@ select.key-control,
 .key-unlimited-copy strong { color: #27272a; font-size: 10px; font-weight: 600; }
 .key-unlimited-copy small { color: var(--muted); font-size: 9px; }
 .model-access-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.model-load-controls { display: flex; flex: none; align-items: center; gap: 8px; }
 .model-selection-badge, .model-availability { display: inline-flex; align-items: center; min-height: 20px; margin-left: 5px; padding: 0 7px; border: 1px solid #e4e4e7; border-radius: 999px; background: #fafafa; color: #52525b; font: 9px var(--sans); vertical-align: 1px; }
 .model-availability { flex: none; margin: 0; color: var(--muted); }
+.model-progress { height: 3px; overflow: hidden; margin: 7px 0 2px; border-radius: 999px; background: #f4f4f5; }
+.model-progress span { display: block; width: 35%; height: 100%; border-radius: inherit; background: #27272a; animation: model-progress-slide 1.1s ease-in-out infinite alternate; }
+@keyframes model-progress-slide { from { transform: translateX(-5%); } to { transform: translateX(190%); } }
 .model-search-field { margin-top: 1px; }
 .model-search-field .key-control { height: 35px; font-size: 11px; }
 .model-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; max-height: 190px; overflow: auto; margin-top: 9px; }

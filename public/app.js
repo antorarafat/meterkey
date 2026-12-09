@@ -57,6 +57,7 @@ document.querySelector("#connect-created-key").addEventListener("click", () => {
   openConnectDialog();
 });
 document.querySelector("#refresh-models").addEventListener("click", refreshModels);
+document.querySelector("#load-key-models").addEventListener("click", loadKeyModels);
 document.querySelector("input[name=budget_unlimited]").addEventListener("change", updateBudgetFields);
 document.querySelector("#model-search").addEventListener("input", filterModelOptions);
 document.querySelector("#model-options").addEventListener("change", updateModelSelectionCount);
@@ -461,10 +462,14 @@ function renderModelOptions(selected) {
   const container = document.querySelector("#model-options");
   const loading = document.querySelector("#model-loading");
   const empty = document.querySelector("#model-empty");
-  loading.textContent = state.modelsLoading ? "Loading models…" : `${state.models.length} models`;
+  const loadButton = document.querySelector("#load-key-models");
+  loading.textContent = state.modelsLoading ? "Loading…" : `${state.models.length} models`;
+  loadButton.textContent = state.models.length ? "Reload models" : "Load models";
+  loadButton.disabled = state.modelsLoading;
+  document.querySelector("#model-progress").classList.toggle("hidden", !state.modelsLoading);
   document.querySelector("#model-search").value = "";
   empty.textContent = state.modelLoadError
-    ? "Could not load models from OpenAI. Refresh the model list and try again."
+    ? "Could not load models. Use Load models to retry; details appear here."
     : "OpenAI returned no models for this credential. Refresh the model list to try again.";
   empty.classList.toggle("hidden", state.models.length > 0 || state.modelsLoading);
   document.querySelector("#model-filter-empty").classList.add("hidden");
@@ -521,6 +526,24 @@ async function refreshModels() {
     toast(error.message || "Could not refresh models.");
   } finally {
     button.disabled = false;
+  }
+}
+
+async function loadKeyModels() {
+  const selected = [...document.querySelectorAll("#model-options input[name=allowed_models]:checked")].map((input) => input.value);
+  const loadRequest = loadModels();
+  renderModelOptions(selected);
+  try {
+    await loadRequest;
+    renderModelOptions(selected);
+    if (state.models.length === 0) toast("OpenAI returned no models for this credential.");
+    else toast(`Loaded ${state.models.length} models from OpenAI.`);
+  } catch (error) {
+    renderModelOptions(selected);
+    const empty = document.querySelector("#model-empty");
+    empty.textContent = error.message || "Could not load models. Check the OpenAI credential and retry.";
+    empty.classList.remove("hidden");
+    toast(error.message || "Could not load models.");
   }
 }
 

@@ -224,8 +224,9 @@
           <section class="key-section model-access-section">
             <div class="model-access-heading">
               <div class="key-section-heading"><h3>Allowed models <span id="model-selected-count" class="model-selection-badge" aria-live="polite">0 selected</span></h3><p>Only priced models can be enabled for a key.</p></div>
-              <span id="model-loading" class="model-availability"></span>
+              <div class="model-load-controls"><span id="model-loading" class="model-availability" role="status" aria-live="polite"></span><button id="load-key-models" class="button secondary small" type="button">Load models</button></div>
             </div>
+            <div id="model-progress" class="model-progress hidden" role="progressbar" aria-label="Loading models from OpenAI"><span></span></div>
             <label class="key-field model-search-field"><span class="sr-only">Filter models</span><input id="model-search" class="key-control" type="search" placeholder="Filter available models…" autocomplete="off" /></label>
             <div id="model-options" class="model-options" role="group" aria-label="Available models"></div>
             <div id="model-filter-empty" class="model-filter-empty hidden">No models match that filter.</div>

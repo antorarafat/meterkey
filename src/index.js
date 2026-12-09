@@ -734,14 +734,30 @@ async function overview(env) {
 }
 
 async function adminModels(env) {
-  const [rates, response] = await Promise.all([
+  const [ratesResult, responseResult] = await Promise.allSettled([
     getRates(env),
     fetch("https://api.openai.com/v1/models", {
       headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` },
       signal: AbortSignal.timeout(15_000),
     }).catch(() => null),
   ]);
-  if (!response?.ok) return json({ error: "Could not load models available to the configured OpenAI key." }, 502);
+  if (ratesResult.status === "rejected") {
+    return json({ error: "Could not load model pricing from Supabase. Check database access and retry." }, 503);
+  }
+  const rates = ratesResult.value;
+  const response = responseResult.status === "fulfilled" ? responseResult.value : null;
+  if (!response?.ok) {
+    const error = response?.status === 401
+      ? "OpenAI rejected the configured API key (401). Check that it is valid and active."
+      : response?.status === 403
+        ? "OpenAI denied access to the model list (403). Check the key’s project permissions."
+        : response?.status === 429
+          ? "OpenAI rate-limited the model-list request (429). Wait and retry."
+          : response
+            ? `OpenAI could not return models (HTTP ${response.status}). Retry or check the key’s access.`
+            : "Could not reach OpenAI to load models. Check network access and retry.";
+    return json({ error }, 502);
+  }
   const modelData = await response.json().catch(() => ({}));
   const ratesByModel = new Map(rates.map((rate) => [rate.model, rate]));
   const modelIds = Array.isArray(modelData.data) ? modelData.data.map((model) => model.id).filter(Boolean) : [];
