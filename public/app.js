@@ -11,7 +11,8 @@ const timezoneReady = fetch("/api/config")
   })
   .catch(() => {});
 
-const state = { keys: [], events: [], daily: [], models: [], modelLoadError: false, summary: {}, filter: "all", connectTab: "app", connectionSecret: "", connectionModels: [] };
+const state = { keys: [], events: [], daily: [], models: [], modelsLoading: false, modelLoadError: false, summary: {}, filter: "all", connectTab: "app", connectionSecret: "", connectionModels: [] };
+let modelsRequest = Promise.resolve();
 let connectionModelTimer;
 let connectionModelLookup = 0;
 const loginView = document.querySelector("#login-view");
@@ -138,9 +139,10 @@ async function enterDashboard(email) {
 
 async function refreshDashboard() {
   try {
+    const modelRequest = loadModels();
     const [overviewResult, modelResult] = await Promise.allSettled([
       request("/api/admin/overview"),
-      request("/api/admin/models"),
+      modelRequest,
     ]);
     if (overviewResult.status === "rejected") throw overviewResult.reason;
     const overview = overviewResult.value;
@@ -148,7 +150,6 @@ async function refreshDashboard() {
     state.events = overview.events || [];
     state.daily = overview.daily || [];
     state.summary = overview.summary || {};
-    state.models = modelResult.status === "fulfilled" ? modelResult.value.models || [] : [];
     state.modelLoadError = modelResult.status === "rejected";
     renderConnectSnippets();
     renderDashboard();
@@ -434,7 +435,11 @@ function renderChart() {
   document.querySelector("#chart-total").textContent = money(total, true);
 }
 
-function openKeyDialog(key = null) {
+async function openKeyDialog(key = null) {
+  if (state.modelsLoading) {
+    toast("Loading available models…");
+    await modelsRequest.catch(() => {});
+  }
   const form = document.querySelector("#key-form");
   form.reset();
   document.querySelector("#key-form-error").textContent = "";
@@ -456,9 +461,12 @@ function renderModelOptions(selected) {
   const container = document.querySelector("#model-options");
   const loading = document.querySelector("#model-loading");
   const empty = document.querySelector("#model-empty");
-  loading.textContent = `${state.models.length} models`;
+  loading.textContent = state.modelsLoading ? "Loading models…" : `${state.models.length} models`;
   document.querySelector("#model-search").value = "";
-  empty.classList.toggle("hidden", state.models.length > 0);
+  empty.textContent = state.modelLoadError
+    ? "Could not load models from OpenAI. Refresh the model list and try again."
+    : "OpenAI returned no models for this credential. Refresh the model list to try again.";
+  empty.classList.toggle("hidden", state.models.length > 0 || state.modelsLoading);
   document.querySelector("#model-filter-empty").classList.add("hidden");
   container.innerHTML = state.models.map((model) => {
     const checked = selected.includes(model.model) ? "checked" : "";
@@ -504,9 +512,7 @@ async function refreshModels() {
   const button = document.querySelector("#refresh-models");
   button.disabled = true;
   try {
-    const result = await request("/api/admin/models");
-    state.models = result.models || [];
-    state.modelLoadError = false;
+    await loadModels();
     renderAvailableModels();
     toast(`Loaded ${state.models.length} models from OpenAI.`);
   } catch (error) {
@@ -516,6 +522,24 @@ async function refreshModels() {
   } finally {
     button.disabled = false;
   }
+}
+
+function loadModels() {
+  if (state.modelsLoading) return modelsRequest;
+  state.modelsLoading = true;
+  modelsRequest = request("/api/admin/models")
+    .then((result) => {
+      state.models = result.models || [];
+      state.modelLoadError = false;
+    })
+    .catch((error) => {
+      state.modelLoadError = true;
+      throw error;
+    })
+    .finally(() => {
+      state.modelsLoading = false;
+    });
+  return modelsRequest;
 }
 
 function updateBudgetFields() {
