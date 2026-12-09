@@ -345,6 +345,7 @@ function renderConnectSnippets() {
     python: `import os\nfrom openai import OpenAI\n\nclient = OpenAI(\n    api_key=os.environ["OPENAI_API_KEY"],\n    base_url="${apiUrl}",\n)\n\nresponse = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(response.choices[0].message.content)`,
     javascript: `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  apiKey: process.env.OPENAI_API_KEY,\n  baseURL: "${apiUrl}",\n});\n\nconst response = await client.chat.completions.create({\n  model: "${model}",\n  messages: [{ role: "user", content: "Hello" }],\n});\nconsole.log(response.choices[0].message.content);`,
     curl: `curl '${apiUrl}/chat/completions' \\\n  -H "Authorization: Bearer $OPENAI_API_KEY" \\\n  -H 'Content-Type: application/json' \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"Hello"}]}'`,
+    codex: `model = "${model}"\nmodel_provider = "meterkey"\n\n[model_providers.meterkey]\nname = "Meterkey"\nbase_url = "${apiUrl}"\nenv_key = "METERKEY_API_KEY"\nwire_api = "responses"\nsupports_websockets = false`,
     opencode: JSON.stringify({
       $schema: "https://opencode.ai/config.json",
       model: `meterkey/${model}`,
@@ -368,12 +369,12 @@ function renderConnectSnippets() {
   if (["opencode", "cline"].includes(client)) {
     appWarning.textContent = "Coding-agent requests often include tools. Meterkey currently rejects tool/function requests, so this direct provider setup is for text-only calls. Use this client’s MCP option to call Meterkey as a separate chat_completion tool; the client’s own model remains separate.";
   }
-  appTokenSetup.classList.toggle("hidden", !["python", "javascript", "curl", "opencode"].includes(client));
-  document.querySelector("#connect-app-env-snippet").textContent = client === "opencode"
+  appTokenSetup.classList.toggle("hidden", !["python", "javascript", "curl", "codex", "opencode"].includes(client));
+  document.querySelector("#connect-app-env-snippet").textContent = ["codex", "opencode"].includes(client)
     ? "read -s METERKEY_API_KEY\nexport METERKEY_API_KEY\n\n# Paste your Meterkey key at the prompt, then press Enter."
     : "read -s OPENAI_API_KEY\nexport OPENAI_API_KEY\n\n# Paste your Meterkey key at the prompt, then press Enter.";
-  document.querySelector("#connect-app-env-hint").textContent = client === "opencode"
-    ? "Run this in the shell that starts OpenCode. The key won’t echo while you paste it."
+  document.querySelector("#connect-app-env-hint").textContent = ["codex", "opencode"].includes(client)
+    ? `Run this in the shell that starts ${client === "codex" ? "Codex" : "OpenCode"}. The key won’t echo while you paste it.`
     : "Run this in the shell that starts your client. The key won’t echo while you paste it.";
   document.querySelector("#connect-app-hint").textContent = state.connectionModels.length
     ? `This key can use ${state.connectionModels.length} model${state.connectionModels.length === 1 ? "" : "s"}. The example uses the selected model.`

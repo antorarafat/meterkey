@@ -26,7 +26,32 @@ Sign in to the dashboard with the configured Supabase Auth account and create a 
 
 Use the dashboard’s **Connect** dialog to choose an OpenAI-compatible client or an MCP client. It includes setup guides for CLI/SDKs, Python, JavaScript, cURL, OpenCode, Cline, Codex, ChatGPT desktop, and other MCP clients. ChatGPT web is listed with its current requirements: custom MCP connections need a supported workspace and OAuth, which Meterkey does not yet provide.
 
-The gateway currently handles text-only Chat Completions. Direct model-provider requests that include tools or functions are rejected, so OpenCode and Cline coding-agent sessions are not fully supported in provider mode yet. Connect them through MCP to use Meterkey’s `chat_completion` tool; their own model remains separate. Codex also uses the Responses API as a model provider, while Meterkey currently exposes Chat Completions, so connect Codex through MCP as a tool.
+Meterkey supports Chat Completions and the Responses API. Chat Completions tool and function requests are not enabled; Codex can connect directly through Responses, or through MCP when you want it as a separate tool.
+
+### Use Codex as a direct model provider
+
+Create a Meterkey key that allows the model you want, then set the token in the shell that starts Codex:
+
+```sh
+read -s METERKEY_API_KEY
+export METERKEY_API_KEY
+```
+
+Add this to `~/.codex/config.toml` (replace the model with one allowed by the key):
+
+```toml
+model = "gpt-6-luna"
+model_provider = "meterkey"
+
+[model_providers.meterkey]
+name = "Meterkey"
+base_url = "https://meterkey.indiehive.xyz/v1"
+env_key = "METERKEY_API_KEY"
+wire_api = "responses"
+supports_websockets = false
+```
+
+Codex sends its model requests to Meterkey’s `/v1/responses` endpoint. Usage is recorded against this key and its budget. Codex’s API provider requires the Responses API; `wire_api = "responses"` is the supported setting in its current configuration reference.
 
 Use the generated key with an OpenAI-compatible client:
 

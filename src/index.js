@@ -195,10 +195,13 @@ async function routeOpenAI(request, env, ctx, url) {
     if (!key.row.allowed_models.includes(model)) return openAIError("The model is not allowed for this API key.", 403, "model_not_allowed");
     return json({ id: model, object: "model", created: 0, owned_by: "openai" });
   }
-  if (url.pathname !== "/v1/chat/completions" || request.method !== "POST") {
-    return openAIError("This gateway currently supports POST /v1/chat/completions and GET /v1/models.", 404, "not_found_error");
+  if (url.pathname === "/v1/responses" && request.method === "POST") {
+    return proxyResponses(request, env, ctx);
   }
-  return proxyChatCompletion(request, env, ctx);
+  if (url.pathname === "/v1/chat/completions" && request.method === "POST") {
+    return proxyChatCompletion(request, env, ctx);
+  }
+  return openAIError("This gateway supports POST /v1/responses, POST /v1/chat/completions, and GET /v1/models.", 404, "not_found_error");
 }
 
 async function routeMcp(request, env, ctx, url) {
@@ -486,6 +489,86 @@ async function proxyChatCompletion(request, env, ctx) {
   return copyUpstream(upstream);
 }
 
+async function proxyResponses(request, env, ctx) {
+  const keyResult = await authenticateGatewayKey(request, env);
+  if (keyResult.error) return openAIError(keyResult.error, keyResult.status, "invalid_api_key");
+  const key = keyResult.row;
+  const raw = await readBodyCapped(request, MAX_REQUEST_BYTES);
+  if (raw.error) return openAIError(raw.error, raw.status, "invalid_request_error");
+
+  let body;
+  try {
+    body = JSON.parse(raw.text);
+  } catch {
+    return openAIError("Request body must be valid JSON.", 400, "invalid_request_error");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return openAIError("Request body must be a JSON object.", 400, "invalid_request_error");
+  }
+  const model = String(body.model || "");
+  if (!model || !key.allowed_models.includes(model)) {
+    return openAIError("The requested model is not allowed for this API key.", 403, "model_not_allowed");
+  }
+  if (!(typeof body.input === "string" || Array.isArray(body.input))) {
+    return openAIError("The Responses API input must be a string or an array.", 400, "invalid_request_error");
+  }
+
+  const rateResult = await getRate(env, model);
+  if (!rateResult) return openAIError("No usage price is configured for this model.", 403, "model_not_priced");
+  const requestedOutput = Number(body.max_output_tokens ?? MAX_OUTPUT_TOKENS);
+  if (!Number.isFinite(requestedOutput) || requestedOutput < 1) {
+    return openAIError("max_output_tokens must be a positive integer.", 400, "invalid_request_error");
+  }
+  body.max_output_tokens = Math.min(Math.floor(requestedOutput), MAX_OUTPUT_TOKENS);
+  const isStreaming = body.stream === true;
+  const inputByteCeiling = new TextEncoder().encode(JSON.stringify(body)).length;
+  const reservation = estimateUpperBound(rateResult, inputByteCeiling, body.max_output_tokens);
+  const reserved = await databaseRpc(env, "reserve_gateway_budget", {
+    p_key_id: key.id,
+    p_reservation_usd: reservation.toFixed(10),
+  });
+  if (!reserved.ok || reserved.value !== true) {
+    return openAIError("The key is at its budget limit or another request has reserved the remaining budget.", 429, "insufficient_quota");
+  }
+
+  let upstream;
+  try {
+    upstream = await fetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+        "Content-Type": "application/json",
+        Accept: isStreaming ? "text/event-stream" : "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(120_000),
+    });
+  } catch {
+    await releaseReservation(env, key.id, reservation);
+    return openAIError("The upstream OpenAI request failed before a response was received.", 502, "upstream_error");
+  }
+
+  if (!upstream.ok) {
+    await releaseReservation(env, key.id, reservation);
+    return copyUpstream(upstream);
+  }
+
+  const upstreamRequestId = upstream.headers.get("x-request-id");
+  if (isStreaming && upstream.body) {
+    const [clientStream, accountingStream] = upstream.body.tee();
+    ctx.waitUntil(accountForStream(env, accountingStream, { ...key, model }, rateResult, reservation, upstreamRequestId, upstream.status, "/v1/responses"));
+    return copyUpstream(upstream, clientStream);
+  }
+
+  const payload = await upstream.clone().json().catch(() => null);
+  const usage = payload?.usage || null;
+  const actual = usage
+    ? usageCost(rateResult, usage)
+    : { input: 0, output: 0, cached: 0, cost: reservation };
+  await finalizeReservation(env, key.id, reservation, actual, model, upstreamRequestId, upstream.status, "/v1/responses");
+  return copyUpstream(upstream);
+}
+
 function isTextMessage(message) {
   if (!message || typeof message !== "object") return false;
   const content = message.content;
@@ -510,7 +593,7 @@ function usageCost(rate, usage) {
   return { input, output, cached, cost: Math.max(0, cost) };
 }
 
-async function accountForStream(env, stream, key, rate, reservation, requestId, statusCode) {
+async function accountForStream(env, stream, key, rate, reservation, requestId, statusCode, endpoint = "/v1/chat/completions") {
   let usage = null;
   try {
     const reader = stream.getReader();
@@ -528,6 +611,7 @@ async function accountForStream(env, stream, key, rate, reservation, requestId, 
         try {
           const event = JSON.parse(data);
           if (event.usage) usage = event.usage;
+          else if (event.response?.usage) usage = event.response.usage;
         } catch {
           // Ignore non-JSON SSE events while retaining the stream for the client.
         }
@@ -540,6 +624,7 @@ async function accountForStream(env, stream, key, rate, reservation, requestId, 
         try {
           const event = JSON.parse(data);
           if (event.usage) usage = event.usage;
+          else if (event.response?.usage) usage = event.response.usage;
         } catch {
           // A final incomplete SSE line does not change the client stream.
         }
@@ -549,7 +634,7 @@ async function accountForStream(env, stream, key, rate, reservation, requestId, 
     // A disconnected or malformed stream is charged at the reserved ceiling below.
   }
   const actual = usage ? usageCost(rate, usage) : { input: 0, output: 0, cached: 0, cost: reservation };
-  await finalizeReservation(env, key.id, reservation, actual, key.model, requestId, statusCode);
+  await finalizeReservation(env, key.id, reservation, actual, key.model, requestId, statusCode, endpoint);
 }
 
 async function releaseReservation(env, keyId, reservation) {
@@ -560,13 +645,13 @@ async function releaseReservation(env, keyId, reservation) {
   return result.ok;
 }
 
-async function finalizeReservation(env, keyId, reservation, usage, model, requestId, statusCode) {
+async function finalizeReservation(env, keyId, reservation, usage, model, requestId, statusCode, endpoint = "/v1/chat/completions") {
   const result = await databaseRpc(env, "finalize_gateway_usage", {
     p_key_id: keyId,
     p_reservation_usd: reservation.toFixed(10),
     p_actual_cost_usd: Math.max(0, usage.cost).toFixed(10),
     p_model: model,
-    p_endpoint: "/v1/chat/completions",
+    p_endpoint: endpoint,
     p_input_tokens: usage.input,
     p_output_tokens: usage.output,
     p_cached_input_tokens: usage.cached,

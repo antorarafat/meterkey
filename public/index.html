@@ -146,7 +146,7 @@
         <div class="connect-dialog-body">
           <section id="connect-panel-app" class="connect-panel" role="tabpanel" aria-labelledby="connect-tab-app">
             <div class="connect-setup-grid">
-              <label class="connect-control-field">Client<select id="connect-client"><option value="env">CLI / SDK environment</option><option value="python">Python SDK</option><option value="javascript">JavaScript / TypeScript SDK</option><option value="curl">cURL</option><option value="opencode">OpenCode model provider</option><option value="cline">Cline model provider</option></select></label>
+              <label class="connect-control-field">Client<select id="connect-client"><option value="env">CLI / SDK environment</option><option value="python">Python SDK</option><option value="javascript">JavaScript / TypeScript SDK</option><option value="curl">cURL</option><option value="codex">Codex model provider</option><option value="opencode">OpenCode model provider</option><option value="cline">Cline model provider</option></select></label>
               <label id="connect-model-field" class="connect-control-field">Model used by the sample<select id="connect-model-id" aria-describedby="connect-model-status" disabled><option value="">Paste a key to load models</option></select></label>
             </div>
             <p id="connect-model-status" class="connect-model-status" aria-live="polite">Choose one of the models this key is allowed to call. The copied sample uses your selection.</p>
@@ -159,7 +159,7 @@
               <pre class="connect-snippet"><code id="connect-app-snippet"></code></pre>
               <p id="connect-app-hint" class="connect-hint">Paste a Meterkey key to load its allowed models.</p>
             </section>
-            <p class="connect-capability-note">Meterkey currently supports text-only Chat Completions. Tool and function calls are rejected. Codex uses the Responses API, so connect it from the MCP tools tab.</p>
+            <p class="connect-capability-note">Codex connects directly through the Responses API. Chat Completions clients can use text requests; Chat Completions tool and function calls are not enabled. Use the MCP tools tab to add Meterkey as a separate tool instead.</p>
             <section id="connect-app-token-setup" class="connect-code-card compact hidden">
               <div class="connect-code-heading"><strong>Set the key in your shell</strong><button class="button secondary small" data-copy="connect-app-env-snippet">Copy</button></div>
               <pre class="connect-snippet compact"><code id="connect-app-env-snippet"></code></pre>
