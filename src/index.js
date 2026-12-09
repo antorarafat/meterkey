@@ -3,7 +3,7 @@ const MAX_REQUEST_BYTES = 1024 * 1024;
 const MAX_OUTPUT_TOKENS = 4096;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const KEY_COLUMNS = "id,name,key_prefix,status,budget_usd,spent_usd,reserved_usd,allowed_models,created_at,updated_at,last_used_at";
+const KEY_COLUMNS = "id,name,key_prefix,status,budget_usd,budget_period,period_spent_usd,period_reserved_usd,budget_period_started_at,expires_on,spent_usd,reserved_usd,allowed_models,created_at,updated_at,last_used_at";
 
 export default {
   async fetch(request, env, ctx) {
@@ -14,6 +14,8 @@ export default {
         response = json({ ok: true, service: "openai-usage-gateway" });
       } else if (url.pathname.startsWith("/api/")) {
         response = await routeAdmin(request, env, url);
+      } else if (url.pathname === "/mcp") {
+        response = await routeMcp(request, env, ctx, url);
       } else if (url.pathname.startsWith("/v1/")) {
         response = await routeOpenAI(request, env, ctx, url);
       } else {
@@ -176,12 +178,9 @@ async function routeOpenAI(request, env, ctx, url) {
   if (url.pathname === "/v1/models" && request.method === "GET") {
     const key = await authenticateGatewayKey(request, env);
     if (key.error) return openAIError(key.error, key.status, "invalid_api_key");
-    const rates = await getRates(env);
     return json({
       object: "list",
-      data: rates
-        .filter((rate) => key.row.allowed_models.includes(rate.model))
-        .map((rate) => ({ id: rate.model, object: "model", created: 0, owned_by: "openai" })),
+      data: key.row.allowed_models.map((model) => ({ id: model, object: "model", created: 0, owned_by: "openai" })),
     });
   }
   if (url.pathname.startsWith("/v1/models/") && request.method === "GET") {
@@ -197,6 +196,163 @@ async function routeOpenAI(request, env, ctx, url) {
   return proxyChatCompletion(request, env, ctx);
 }
 
+async function routeMcp(request, env, ctx, url) {
+  if (request.method === "GET") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+  if (request.method !== "POST") return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
+  if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) {
+    return json({ error: "Content-Type must be application/json." }, 415);
+  }
+
+  const origin = request.headers.get("Origin");
+  if (origin && origin !== url.origin) return json({ error: "Origin is not allowed." }, 403);
+  const accept = request.headers.get("Accept") || "";
+  if (!accept.includes("application/json") || !accept.includes("text/event-stream")) {
+    return json({ error: "Accept must include application/json and text/event-stream." }, 406);
+  }
+
+  const key = await authenticateGatewayKey(request, env);
+  if (key.error) return json({ error: key.error }, key.status);
+  const versionHeader = request.headers.get("MCP-Protocol-Version");
+  const supportedVersions = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+  const parsed = await readJson(request, MAX_REQUEST_BYTES);
+  if (parsed.error) return parsed.error;
+  const message = parsed.value;
+  const id = message.id;
+  if (message.jsonrpc !== "2.0" || typeof message.method !== "string") {
+    return json({ jsonrpc: "2.0", id: id ?? null, error: { code: -32600, message: "Invalid JSON-RPC request." } }, 400);
+  }
+  if (versionHeader && !supportedVersions.includes(versionHeader)) {
+    return json({
+      jsonrpc: "2.0",
+      id: id ?? null,
+      error: { code: -32022, message: "Unsupported protocol version.", data: { supportedVersions } },
+    }, 400);
+  }
+  const modernVersion = "2026-07-28";
+  const requestMeta = message.params?._meta || {};
+  const modern = versionHeader === modernVersion || requestMeta["io.modelcontextprotocol/protocolVersion"] === modernVersion;
+  if (modern) {
+    const bodyVersion = requestMeta["io.modelcontextprotocol/protocolVersion"];
+    if (versionHeader !== modernVersion || bodyVersion !== modernVersion) {
+      return json({ jsonrpc: "2.0", id: id ?? null, error: { code: -32020, message: "MCP protocol version header does not match request metadata." } }, 400);
+    }
+    const methodHeader = request.headers.get("Mcp-Method");
+    const nameHeader = request.headers.get("Mcp-Name");
+    const expectedName = message.method === "tools/call" ? message.params?.name : undefined;
+    if (methodHeader !== message.method || (expectedName !== undefined && nameHeader !== expectedName)) {
+      return json({ jsonrpc: "2.0", id: id ?? null, error: { code: -32020, message: "MCP request headers do not match the JSON-RPC body." } }, 400);
+    }
+  }
+  if (id === undefined || id === null) return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } });
+
+  let result;
+  if (modern && message.method === "server/discover") {
+    result = {
+      resultType: "complete",
+      supportedVersions: [modernVersion],
+      capabilities: { tools: { listChanged: false } },
+      ttlMs: 0,
+      cacheScope: "private",
+    };
+  } else if (message.method === "initialize" && !modern) {
+    const requested = message.params?.protocolVersion;
+    const legacyVersions = supportedVersions.filter((version) => version !== modernVersion);
+    result = {
+      protocolVersion: legacyVersions.includes(requested) ? requested : "2025-11-25",
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: { name: "meterkey", version: "1.0.0" },
+      instructions: "Use chat_completion only with a model listed by this server. Calls are charged to the Meterkey token's configured budget. Prompts and completions are not stored by Meterkey.",
+    };
+  } else if (message.method === "ping" && !modern) {
+    result = {};
+  } else if (message.method === "tools/list") {
+    result = { tools: [mcpChatTool(key.row.allowed_models)] };
+  } else if (message.method === "tools/call") {
+    result = await callMcpTool(message.params || {}, request, env, ctx, key.row);
+  } else {
+    return json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found." } }, modern ? 404 : 200);
+  }
+
+  if (modern) {
+    result.resultType = "complete";
+    result._meta = {
+      ...(result._meta || {}),
+      "io.modelcontextprotocol/serverInfo": { name: "meterkey", version: "1.0.0" },
+    };
+  }
+  return json({ jsonrpc: "2.0", id, result }, 200, { "Cache-Control": "no-store" });
+}
+
+function mcpChatTool(models) {
+  return {
+    name: "chat_completion",
+    title: "Generate a response with OpenAI",
+    description: "Generate one text response using a model allowed by this Meterkey token. The call counts against its configured budget and is recorded as token usage; prompts and responses are not stored.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        model: { type: "string", enum: models, description: "An OpenAI model allowed for this token." },
+        prompt: { type: "string", minLength: 1, maxLength: 200000, description: "The user prompt." },
+        system_prompt: { type: "string", maxLength: 20000, description: "Optional system instructions." },
+        max_output_tokens: { type: "integer", minimum: 1, maximum: MAX_OUTPUT_TOKENS, default: 1024 },
+      },
+      required: ["model", "prompt"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        model: { type: "string" },
+        text: { type: "string" },
+        usage: { type: "object", additionalProperties: true },
+      },
+      required: ["model", "text", "usage"],
+      additionalProperties: false,
+    },
+  };
+}
+
+async function callMcpTool(params, request, env, ctx, key) {
+  if (params.name !== "chat_completion") {
+    return { content: [{ type: "text", text: `Unknown tool: ${String(params.name || "")}` }], isError: true };
+  }
+  const args = params.arguments || {};
+  const model = String(args.model || "");
+  const prompt = String(args.prompt || "");
+  const systemPrompt = args.system_prompt === undefined ? "" : String(args.system_prompt);
+  const maxOutput = Number(args.max_output_tokens ?? 1024);
+  if (!key.allowed_models.includes(model)) {
+    return { content: [{ type: "text", text: "Choose a model listed by this MCP server and allowed by the Meterkey token." }], isError: true };
+  }
+  if (!prompt || prompt.length > 200_000 || systemPrompt.length > 20_000 || !Number.isInteger(maxOutput) || maxOutput < 1 || maxOutput > MAX_OUTPUT_TOKENS) {
+    return { content: [{ type: "text", text: "The tool arguments are invalid. Check the prompt and max_output_tokens limit." }], isError: true };
+  }
+
+  const messages = [];
+  if (systemPrompt) messages.push({ role: "system", content: systemPrompt });
+  messages.push({ role: "user", content: prompt });
+  const chatRequest = new Request(new URL("/v1/chat/completions", request.url), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${bearerToken(request)}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ model, messages, max_completion_tokens: maxOutput }),
+  });
+  const response = await proxyChatCompletion(chatRequest, env, ctx);
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = payload?.error?.message || "The model request failed.";
+    return { content: [{ type: "text", text: message }], isError: true };
+  }
+  const text = payload?.choices?.[0]?.message?.content || payload?.choices?.[0]?.message?.refusal || "The model returned an empty response.";
+  return {
+    content: [{ type: "text", text }],
+    structuredContent: { model, text, usage: payload.usage || {} },
+  };
+}
+
 async function authenticateGatewayKey(request, env) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SECRET_KEY) {
     return { error: "Gateway storage is not configured.", status: 503 };
@@ -207,7 +363,7 @@ async function authenticateGatewayKey(request, env) {
   }
   const prefix = token.slice(0, KEY_PREFIX_LENGTH);
   const params = new URLSearchParams({
-    select: "id,key_hash,status,budget_usd,spent_usd,reserved_usd,allowed_models",
+    select: "id,key_hash,status,budget_usd,budget_period,period_spent_usd,period_reserved_usd,budget_period_started_at,expires_on,spent_usd,reserved_usd,allowed_models",
     key_prefix: `eq.${prefix}`,
     limit: "1",
   });
@@ -220,6 +376,9 @@ async function authenticateGatewayKey(request, env) {
     return { error: "Invalid API key.", status: 401 };
   }
   if (row.status !== "active") return { error: "This API key is paused or archived.", status: 403 };
+  if (row.expires_on && row.expires_on < new Date().toISOString().slice(0, 10)) {
+    return { error: "This API key has expired.", status: 403 };
+  }
   return { row };
 }
 
@@ -423,10 +582,14 @@ async function createKey(request, env) {
   const body = await readJson(request, 20_000);
   if (body.error) return body.error;
   const name = String(body.value.name || "").trim();
-  const budget = Number(body.value.budget_usd);
+  const budget = body.value.budget_usd === null ? null : Number(body.value.budget_usd);
+  const budgetPeriod = String(body.value.budget_period || "monthly");
+  const expiresOn = normalizeExpiry(body.value.expires_on);
   const models = normalizeModels(body.value.allowed_models);
   if (name.length < 1 || name.length > 80) return json({ error: "Name must be 1 to 80 characters." }, 400);
-  if (!Number.isFinite(budget) || budget < 0.01 || budget > 1_000_000) return json({ error: "Budget must be between $0.01 and $1,000,000." }, 400);
+  if (budget !== null && (!Number.isFinite(budget) || budget < 0.01 || budget > 1_000_000)) return json({ error: "Budget must be between $0.01 and $1,000,000, or choose unlimited." }, 400);
+  if (!isBudgetPeriod(budgetPeriod)) return json({ error: "Choose a daily, weekly, or monthly budget period." }, 400);
+  if (body.value.expires_on && !expiresOn) return json({ error: "Expiry date must be a valid date in YYYY-MM-DD format." }, 400);
   if (models.length === 0) return json({ error: "Select at least one model." }, 400);
   if (!(await modelsArePriced(env, models))) return json({ error: "One or more selected models do not have configured prices." }, 400);
 
@@ -436,7 +599,9 @@ async function createKey(request, env) {
     key_prefix: secret.slice(0, KEY_PREFIX_LENGTH),
     key_hash: await sha256(secret),
     status: "active",
-    budget_usd: budget.toFixed(10),
+    budget_usd: budget === null ? null : budget.toFixed(10),
+    budget_period: budgetPeriod,
+    expires_on: expiresOn,
     allowed_models: models,
   };
   const params = new URLSearchParams({ select: KEY_COLUMNS });
@@ -465,12 +630,39 @@ async function updateKey(request, env, id) {
     patch.name = name;
   }
   if (body.value.budget_usd !== undefined) {
-    const budget = Number(body.value.budget_usd);
-    const minimum = Number(current.spent_usd) + Number(current.reserved_usd);
-    if (!Number.isFinite(budget) || budget < 0.01 || budget > 1_000_000 || budget < minimum) {
-      return json({ error: `Budget must be at least current usage and reservations ($${minimum.toFixed(4)}).` }, 400);
+    const budget = body.value.budget_usd === null ? null : Number(body.value.budget_usd);
+    const periodChanged = body.value.budget_period !== undefined && body.value.budget_period !== current.budget_period;
+    const currentStart = periodStartISO(current.budget_period, new Date());
+    const currentPeriodIsFresh = current.budget_period_started_at === currentStart;
+    const minimum = periodChanged
+      ? Number(current.reserved_usd || 0)
+      : currentPeriodIsFresh
+        ? Number(current.period_spent_usd || 0) + Number(current.period_reserved_usd || 0)
+        : 0;
+    if (budget !== null && (!Number.isFinite(budget) || budget < 0.01 || budget > 1_000_000 || budget < minimum)) {
+      return json({ error: `Budget must be unlimited or at least current period usage and reservations ($${minimum.toFixed(4)}).` }, 400);
     }
-    patch.budget_usd = budget.toFixed(10);
+    patch.budget_usd = budget === null ? null : budget.toFixed(10);
+  }
+  if (body.value.budget_period !== undefined) {
+    const period = String(body.value.budget_period);
+    if (!isBudgetPeriod(period)) return json({ error: "Choose a daily, weekly, or monthly budget period." }, 400);
+    if (period !== current.budget_period) {
+      const effectiveBudget = patch.budget_usd === undefined ? current.budget_usd : patch.budget_usd;
+      const activeReservations = Number(current.reserved_usd || 0);
+      if (effectiveBudget !== null && Number(effectiveBudget) < activeReservations) {
+        return json({ error: `Budget must be unlimited or at least current reservations ($${activeReservations.toFixed(4)}).` }, 400);
+      }
+      patch.budget_period = period;
+      patch.period_spent_usd = 0;
+      patch.period_reserved_usd = Number(current.reserved_usd || 0);
+      patch.budget_period_started_at = periodStartISO(period, new Date());
+    }
+  }
+  if (body.value.expires_on !== undefined) {
+    const expiresOn = normalizeExpiry(body.value.expires_on);
+    if (body.value.expires_on && !expiresOn) return json({ error: "Expiry date must be a valid date in YYYY-MM-DD format." }, 400);
+    patch.expires_on = expiresOn;
   }
   if (body.value.allowed_models !== undefined) {
     const models = normalizeModels(body.value.allowed_models);
@@ -549,11 +741,39 @@ async function adminModels(env) {
   ]);
   if (!response?.ok) return json({ error: "Could not load models available to the configured OpenAI key." }, 502);
   const modelData = await response.json().catch(() => ({}));
-  const available = new Set((modelData.data || []).map((model) => model.id));
+  const ratesByModel = new Map(rates.map((rate) => [rate.model, rate]));
+  const modelIds = Array.isArray(modelData.data) ? modelData.data.map((model) => model.id).filter(Boolean) : [];
+  const models = [...new Set(modelIds)]
+    .sort((a, b) => a.localeCompare(b))
+    .map((model) => ({ model, ...(ratesByModel.get(model) || {}), priced: ratesByModel.has(model) }));
   return json({
-    models: rates.filter((rate) => available.has(rate.model)),
+    models,
     pricing_source: rates[0]?.source_url || "https://developers.openai.com/api/docs/pricing",
   });
+}
+
+function isBudgetPeriod(period) {
+  return ["daily", "weekly", "monthly"].includes(period);
+}
+
+function normalizeExpiry(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const date = String(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const parsed = new Date(`${date}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
+}
+
+function periodStartISO(period, now) {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const day = now.getUTCDate();
+  if (period === "daily") return new Date(Date.UTC(year, month, day)).toISOString();
+  if (period === "weekly") {
+    const mondayOffset = (now.getUTCDay() + 6) % 7;
+    return new Date(Date.UTC(year, month, day - mondayOffset)).toISOString();
+  }
+  return new Date(Date.UTC(year, month, 1)).toISOString();
 }
 
 async function modelsArePriced(env, models) {
@@ -691,9 +911,9 @@ function noStoreHeaders() {
   return { "Cache-Control": "no-store" };
 }
 
-function json(value, status = 200) {
+function json(value, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(value), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8", ...noStoreHeaders() },
+    headers: { "Content-Type": "application/json; charset=utf-8", ...noStoreHeaders(), ...extraHeaders },
   });
 }

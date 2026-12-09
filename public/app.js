@@ -4,13 +4,19 @@ const session = {
   email: "",
 };
 
-const state = { keys: [], events: [], daily: [], models: [], summary: {}, filter: "all" };
+const state = { keys: [], events: [], daily: [], models: [], modelLoadError: false, summary: {}, filter: "all" };
 const loginView = document.querySelector("#login-view");
 const dashboardView = document.querySelector("#dashboard-view");
 const keyDialog = document.querySelector("#key-dialog");
 const secretDialog = document.querySelector("#secret-dialog");
 
 document.querySelector("#base-url").textContent = `${location.origin}/v1`;
+document.querySelector("#mcp-url").textContent = `${location.origin}/mcp`;
+document.querySelector("#environment-config").textContent = `export OPENAI_BASE_URL="${location.origin}/v1"\nexport OPENAI_API_KEY="cfsk_your_generated_key"`;
+document.querySelector("#codex-config").textContent = `[mcp_servers.meterkey]\nurl = "${location.origin}/mcp"\nbearer_token_env_var = "METERKEY_API_KEY"`;
+document.querySelector("#codex-env").textContent = `export METERKEY_API_KEY="cfsk_your_generated_key"`;
+document.querySelector("#refresh-models").addEventListener("click", refreshModels);
+document.querySelector("input[name=budget_unlimited]").addEventListener("change", updateBudgetFields);
 
 document.querySelector("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -88,6 +94,7 @@ async function refreshDashboard() {
     state.daily = overview.daily || [];
     state.summary = overview.summary || {};
     state.models = modelResult.status === "fulfilled" ? modelResult.value.models || [] : [];
+    state.modelLoadError = modelResult.status === "rejected";
     renderDashboard();
     if (modelResult.status === "rejected") toast(modelResult.reason.message || "Could not load available models.");
   } catch (error) {
@@ -106,6 +113,7 @@ function renderDashboard() {
   renderKeys();
   renderActivity();
   renderChart();
+  renderAvailableModels();
 }
 
 function renderKeys() {
@@ -124,13 +132,17 @@ function renderKeys() {
     return;
   }
   body.innerHTML = all.map((key) => {
-    const spent = Number(key.spent_usd || 0);
-    const budget = Number(key.budget_usd || 0);
-    const percent = budget > 0 ? Math.min(100, spent / budget * 100) : 0;
+    const periodIsCurrent = key.budget_period_started_at === periodStartISO(key.budget_period, new Date());
+    const spent = periodIsCurrent ? Number(key.period_spent_usd || 0) : 0;
+    const reserved = periodIsCurrent ? Number(key.period_reserved_usd || 0) : 0;
+    const budget = key.budget_usd === null ? null : Number(key.budget_usd);
+    const percent = budget > 0 ? Math.min(100, (spent + reserved) / budget * 100) : 0;
     const progressClass = percent >= 90 ? "danger" : percent >= 70 ? "warn" : "";
     const models = (key.allowed_models || []).slice(0, 2).map((model) => `<span class="chip">${escapeHtml(model)}</span>`).join("");
     const more = (key.allowed_models || []).length > 2 ? `<span class="chip more-chip">+${key.allowed_models.length - 2}</span>` : "";
-    const status = `<span class="status-badge ${escapeHtml(key.status)}">${escapeHtml(key.status)}</span>`;
+    const expired = Boolean(key.expires_on && key.expires_on < new Date().toISOString().slice(0, 10));
+    const statusName = expired ? "expired" : key.status;
+    const status = `<span class="status-badge ${escapeHtml(statusName)}">${escapeHtml(statusName)}</span>`;
     const primaryAction = key.status === "active"
       ? `<button class="action-button" data-action="pause" data-id="${key.id}">Pause</button>`
       : key.status === "paused"
@@ -140,8 +152,8 @@ function renderKeys() {
     return `<tr>
       <td><span class="key-name">${escapeHtml(key.name)}</span><span class="key-prefix">${escapeHtml(key.key_prefix)}…</span></td>
       <td><div class="model-chips">${models}${more}</div></td>
-      <td class="spend-cell"><div class="spend-numbers"><span>${money(spent)}</span><span>/ ${money(budget)}</span></div><div class="progress-track"><div class="progress-fill ${progressClass}" style="width:${percent}%"></div></div></td>
-      <td class="last-used">${key.last_used_at ? escapeHtml(relativeTime(key.last_used_at)) : "Never"}</td>
+      <td class="spend-cell"><div class="spend-numbers"><span>${money(spent)}</span><span>/ ${budget === null ? "Unlimited" : `${money(budget)} / ${periodName(key.budget_period)}`}</span></div>${budget === null ? "" : `<div class="progress-track"><div class="progress-fill ${progressClass}" style="width:${percent}%"></div></div>`}</td>
+      <td class="last-used"><span>${key.last_used_at ? escapeHtml(relativeTime(key.last_used_at)) : "Never"}</span>${key.expires_on ? `<span class="key-expiry${expired ? " expired" : ""}">${expired ? "Expired" : "Expires"} ${escapeHtml(key.expires_on)}</span>` : ""}</td>
       <td>${status}</td>
       <td><div class="key-actions"><button class="action-button" data-action="edit" data-id="${key.id}">Edit</button>${primaryAction}${archive}</div></td>
     </tr>`;
@@ -191,7 +203,11 @@ function openKeyDialog(key = null) {
   document.querySelector("#key-form-error").textContent = "";
   form.elements.id.value = key?.id || "";
   form.elements.name.value = key?.name || "";
-  form.elements.budget_usd.value = key ? Number(key.budget_usd).toFixed(2) : "10.00";
+  form.elements.budget_usd.value = key?.budget_usd == null ? (key ? "" : "10.00") : Number(key.budget_usd).toFixed(2);
+  form.elements.budget_period.value = key?.budget_period || "monthly";
+  form.elements.budget_unlimited.checked = Boolean(key && key.budget_usd == null);
+  form.elements.expires_on.value = key?.expires_on || "";
+  updateBudgetFields();
   document.querySelector("#key-dialog-title").textContent = key ? "Edit API key" : "Create API key";
   document.querySelector("#save-key").textContent = key ? "Save changes" : "Create key";
   renderModelOptions(key?.allowed_models || []);
@@ -206,10 +222,50 @@ function renderModelOptions(selected) {
   empty.classList.toggle("hidden", state.models.length > 0);
   container.innerHTML = state.models.map((model) => {
     const checked = selected.includes(model.model) ? "checked" : "";
-    const input = Number(model.input_usd_per_million);
-    const output = Number(model.output_usd_per_million);
-    return `<label class="model-choice"><input type="checkbox" name="allowed_models" value="${escapeHtml(model.model)}" ${checked}><span><strong>${escapeHtml(model.model)}</strong><small>$${input} in · $${output} out / 1M</small></span></label>`;
+    const unavailable = model.priced ? "" : "disabled";
+    const pricing = model.priced
+      ? `$${Number(model.input_usd_per_million)} in · $${Number(model.cached_input_usd_per_million)} cached · $${Number(model.output_usd_per_million)} out / 1M`
+      : "Visible from OpenAI; no Meterkey rate configured";
+    return `<label class="model-choice${model.priced ? "" : " unpriced"}"><input type="checkbox" name="allowed_models" value="${escapeHtml(model.model)}" ${checked} ${unavailable}><span><strong>${escapeHtml(model.model)}</strong><small>${pricing}</small></span></label>`;
   }).join("");
+}
+
+function renderAvailableModels() {
+  const container = document.querySelector("#available-models");
+  const empty = document.querySelector("#available-models-empty");
+  document.querySelector("#model-count").textContent = number(state.models.length);
+  empty.classList.toggle("hidden", state.models.length > 0 || !state.modelLoadError);
+  container.innerHTML = state.models.map((model) => {
+    const detail = model.priced
+      ? `$${Number(model.input_usd_per_million)} input · $${Number(model.cached_input_usd_per_million)} cached · $${Number(model.output_usd_per_million)} output / 1M tokens`
+      : "No Meterkey price configured";
+    return `<article class="available-model"><div><strong>${escapeHtml(model.model)}</strong><span>${detail}</span></div><span class="model-state${model.priced ? " metered" : " unpriced"}">${model.priced ? "Metered" : "Unavailable"}</span></article>`;
+  }).join("");
+}
+
+async function refreshModels() {
+  const button = document.querySelector("#refresh-models");
+  button.disabled = true;
+  try {
+    const result = await request("/api/admin/models");
+    state.models = result.models || [];
+    state.modelLoadError = false;
+    renderAvailableModels();
+    toast(`Loaded ${state.models.length} models from OpenAI.`);
+  } catch (error) {
+    state.modelLoadError = true;
+    renderAvailableModels();
+    toast(error.message || "Could not refresh models.");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function updateBudgetFields() {
+  const form = document.querySelector("#key-form");
+  const unlimited = form.elements.budget_unlimited.checked;
+  form.elements.budget_usd.disabled = unlimited;
+  form.elements.budget_usd.required = !unlimited;
 }
 
 async function saveKey(event) {
@@ -219,7 +275,9 @@ async function saveKey(event) {
   const models = [...form.querySelectorAll("input[name=allowed_models]:checked")].map((input) => input.value);
   const payload = {
     name: form.elements.name.value,
-    budget_usd: Number(form.elements.budget_usd.value),
+    budget_usd: form.elements.budget_unlimited.checked ? null : Number(form.elements.budget_usd.value),
+    budget_period: form.elements.budget_period.value,
+    expires_on: form.elements.expires_on.value || null,
     allowed_models: models,
   };
   const button = document.querySelector("#save-key");
@@ -336,6 +394,19 @@ function money(value, precise = false) {
   const amount = Number(value || 0);
   const digits = precise && amount > 0 && amount < 0.01 ? 5 : 2;
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount);
+}
+
+function periodName(period) {
+  return ({ daily: "day", weekly: "week", monthly: "month" })[period] || "month";
+}
+
+function periodStartISO(period, now) {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const day = now.getUTCDate();
+  if (period === "daily") return new Date(Date.UTC(year, month, day)).toISOString();
+  if (period === "weekly") return new Date(Date.UTC(year, month, day - ((now.getUTCDay() + 6) % 7))).toISOString();
+  return new Date(Date.UTC(year, month, 1)).toISOString();
 }
 
 function number(value) {

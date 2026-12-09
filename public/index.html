@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0c1118" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="description" content="A private OpenAI API gateway with per-key budgets and usage tracking." />
     <title>Meterkey · OpenAI Usage Gateway</title>
     <link rel="stylesheet" href="/app.css" />
@@ -13,7 +13,7 @@
     <div class="ambient ambient-two"></div>
 
     <main id="login-view" class="login-shell">
-      <div class="brand-lockup"><span class="brand-mark">m</span><span>meterkey</span></div>
+      <div class="brand-lockup"><span>meterkey</span></div>
       <div class="login-card">
         <div class="eyebrow">PRIVATE API GATEWAY</div>
         <h1>Know what every key spends.</h1>
@@ -21,7 +21,7 @@
         <form id="login-form" class="stack">
           <label>Email<input name="email" type="email" autocomplete="username" required /></label>
           <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
-          <button class="button primary full" type="submit">Sign in <span aria-hidden="true">↗</span></button>
+          <button class="button primary full" type="submit">Sign in</button>
         </form>
         <div id="login-error" class="form-error" role="alert"></div>
         <div class="login-foot"><span class="status-dot"></span> Your OpenAI key stays inside the Worker</div>
@@ -31,7 +31,7 @@
 
     <div id="dashboard-view" class="app-shell hidden">
       <header class="topbar">
-        <a class="brand-lockup" href="/" aria-label="Meterkey home"><span class="brand-mark">m</span><span>meterkey</span></a>
+        <a class="brand-lockup" href="/" aria-label="Meterkey home"><span>meterkey</span></a>
         <div class="topbar-right">
           <span class="connection"><span class="status-dot"></span> Gateway connected</span>
           <span id="signed-in-email" class="signed-email"></span>
@@ -43,29 +43,29 @@
         <div>
           <div class="eyebrow">CONTROL ROOM <span class="heading-slash">/</span> OPENAI</div>
           <h1>Your usage, <em>under control.</em></h1>
-          <p class="muted">Issue scoped keys, set lifetime budgets, and see token usage as it happens.</p>
+          <p class="muted">Issue scoped keys, set recurring budgets, and track token usage as it happens.</p>
         </div>
-        <button id="new-key" class="button primary"><span class="plus">＋</span> Create API key</button>
+        <button id="new-key" class="button primary">Create API key</button>
       </section>
 
       <section class="stat-grid" aria-label="Usage summary">
         <article class="stat-card accent-card">
-          <div class="stat-label">ESTIMATED SPEND <span class="stat-glyph">↗</span></div>
+          <div class="stat-label">ESTIMATED SPEND</div>
           <div id="stat-spend" class="stat-value">$0.00</div>
-          <div class="stat-note">All keys · lifetime</div>
+          <div class="stat-note">Tracked across all keys</div>
         </article>
         <article class="stat-card">
-          <div class="stat-label">ACTIVE KEYS <span class="stat-glyph">◇</span></div>
+          <div class="stat-label">ACTIVE KEYS</div>
           <div id="stat-active" class="stat-value">0</div>
           <div id="stat-total-keys" class="stat-note">0 keys created</div>
         </article>
         <article class="stat-card">
-          <div class="stat-label">REQUESTS <span class="stat-glyph">⌁</span></div>
+          <div class="stat-label">REQUESTS</div>
           <div id="stat-requests" class="stat-value">0</div>
           <div class="stat-note">Last 30 days · latest 1,000 tracked</div>
         </article>
         <article class="stat-card">
-          <div class="stat-label">TOKENS <span class="stat-glyph">⌘</span></div>
+          <div class="stat-label">TOKENS</div>
           <div id="stat-tokens" class="stat-value">0</div>
           <div class="stat-note">Input + output · last 30 days</div>
         </article>
@@ -81,13 +81,36 @@
           <div class="chart-axis"><span>14 days ago</span><span>Today</span></div>
         </article>
         <article class="panel quickstart-panel">
-          <div class="eyebrow">DROP-IN SETUP</div>
-          <h2>Keep your OpenAI client.</h2>
-          <p class="muted">Point its base URL at this Worker and use a Meterkey token.</p>
-          <div class="code-block"><span class="code-label">BASE URL</span><code id="base-url"></code><button class="copy-mini" data-copy="base-url" aria-label="Copy base URL">Copy</button></div>
-          <div class="code-block"><span class="code-label">AUTH HEADER</span><code>Authorization: Bearer cfsk_…</code></div>
-          <div class="quick-note"><span>i</span><span>Keys are shown once at creation. Copy them into your client securely.</span></div>
+          <div class="panel-heading"><div><div class="eyebrow">CONNECTION GUIDE</div><h2>Connect an app or agent</h2></div></div>
+          <p class="muted">Use a Meterkey token. Your OpenAI credential stays in the Worker.</p>
+          <div class="connect-block">
+            <div class="connect-label">OpenAI compatible clients</div>
+            <div class="code-block"><span class="code-label">BASE URL</span><code id="base-url"></code><button class="copy-mini" data-copy="base-url">Copy</button></div>
+            <div class="code-block"><span class="code-label">API KEY</span><code>cfsk_… (the key shown once at creation)</code></div>
+            <pre class="config-snippet"><code id="environment-config"></code></pre>
+            <button class="copy-config" data-copy="environment-config">Copy environment setup</button>
+          </div>
+          <div class="connect-block">
+            <div class="connect-label">Codex MCP</div>
+            <p class="connect-description">Adds Meterkey’s budgeted <code>chat_completion</code> tool to Codex. Codex’s own model selection stays separate.</p>
+            <div class="code-block"><span class="code-label">SERVER</span><code id="mcp-url"></code><button class="copy-mini" data-copy="mcp-url">Copy</button></div>
+            <pre class="config-snippet"><code id="codex-config"></code></pre>
+            <button class="copy-config" data-copy="codex-config">Copy Codex config</button>
+            <pre class="config-snippet"><code id="codex-env"></code></pre>
+            <button class="copy-config" data-copy="codex-env">Copy token environment setup</button>
+          </div>
+          <p class="connect-hint">Set <code>METERKEY_API_KEY</code> in your shell before starting Codex. The same MCP URL and bearer token work in other Streamable HTTP MCP clients.</p>
         </article>
+      </section>
+
+      <section class="panel models-panel">
+        <div class="panel-heading models-heading">
+          <div><div class="eyebrow">MODEL ACCESS</div><h2>Models available to your OpenAI key <span id="model-count" class="count-pill">0</span></h2></div>
+          <button id="refresh-models" class="button ghost small">Refresh models</button>
+        </div>
+        <p class="muted model-intro">Models are listed from the configured OpenAI credential. A priced model can be allowed on a Meterkey key.</p>
+        <div id="available-models" class="available-models"></div>
+        <div id="available-models-empty" class="empty-inline hidden">Model access could not be loaded. Refresh to try again.</div>
       </section>
 
       <section class="panel keys-panel">
@@ -101,7 +124,7 @@
           </div>
         </div>
         <div id="keys-empty" class="empty-state hidden">
-          <div class="empty-icon">⌘</div><h3>Your first key starts here.</h3>
+          <h3>Your first key starts here.</h3>
           <p class="muted">Give an app its own budget and model access.</p>
           <button class="button secondary" data-open-create>Create a key</button>
         </div>
@@ -138,10 +161,16 @@
         <div class="dialog-top"><div><div class="eyebrow">KEY CONFIGURATION</div><h2 id="key-dialog-title">Create API key</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Close">×</button></div>
         <input name="id" type="hidden" />
         <label>Key name<input name="name" maxlength="80" placeholder="e.g. local dev, docs bot" required /></label>
-        <label>Lifetime budget <span class="field-unit">USD</span><div class="money-input"><span>$</span><input name="budget_usd" type="number" min="0.01" max="1000000" step="0.01" placeholder="25.00" required /></div></label>
+        <div class="budget-controls">
+          <label>Budget limit <span class="field-unit">USD</span><div class="money-input"><span>$</span><input name="budget_usd" type="number" min="0.01" max="1000000" step="0.01" placeholder="25.00" /></div></label>
+          <label>Reset period<select name="budget_period"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly" selected>Monthly</option></select></label>
+        </div>
+        <label class="check-row"><input name="budget_unlimited" type="checkbox" /><span>Unlimited budget</span></label>
+        <label>Optional expiry date <span class="field-unit">UTC</span><input name="expires_on" type="date" /></label>
         <div class="model-heading"><label class="plain-label">Allowed models</label><span id="model-loading" class="muted tiny"></span></div>
         <div id="model-options" class="model-options"></div>
-        <div id="model-empty" class="inline-note hidden">No priced models are available to the configured OpenAI key yet.</div>
+        <div id="model-empty" class="inline-note hidden">No models are available. Check the OpenAI credential and refresh.</div>
+        <p class="model-pricing-note">Only models with a published price in Meterkey are selectable. Add a current rate in Supabase before allowing a model with no price.</p>
         <div id="key-form-error" class="form-error" role="alert"></div>
         <div class="dialog-actions"><button type="button" class="button ghost" data-close-dialog>Cancel</button><button id="save-key" type="submit" class="button primary">Create key</button></div>
       </form>
@@ -152,7 +181,7 @@
         <div class="dialog-top"><div><div class="eyebrow">COPY THIS KEY NOW</div><h2>Key created.</h2></div><button type="button" class="icon-button" data-close-secret aria-label="Close">×</button></div>
         <p class="muted">This secret is displayed once. Meterkey stores only its SHA-256 hash.</p>
         <div class="secret-box"><code id="created-secret"></code><button id="copy-secret" class="button secondary">Copy key</button></div>
-        <div class="quick-note"><span>!</span><span>Anyone with this token can call the models and spend allowed by its budget. Store it like a password.</span></div>
+        <div class="quick-note"><span>Anyone with this token can call the models and spend allowed by its budget. Store it like a password.</span></div>
         <div class="dialog-actions"><button id="done-secret" class="button primary">I saved it</button></div>
       </div>
     </dialog>
