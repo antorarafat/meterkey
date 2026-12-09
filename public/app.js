@@ -17,14 +17,22 @@ document.querySelector("#connect-tab-app").addEventListener("click", () => setCo
 document.querySelector("#connect-tab-mcp").addEventListener("click", () => setConnectTab("mcp"));
 document.querySelector("#connect-client").addEventListener("change", renderConnectSnippets);
 document.querySelector("#connect-mcp-client").addEventListener("change", renderConnectSnippets);
+document.querySelector("#connect-model-id").addEventListener("input", renderConnectSnippets);
 document.querySelector("#connect-api-key").addEventListener("input", (event) => {
   if (event.currentTarget.value !== state.connectionSecret) {
     state.connectionSecret = "";
     state.connectionModels = [];
+    document.querySelector("#connect-model-id").value = "";
   }
   renderConnectSnippets();
 });
 document.querySelector("#toggle-connect-key").addEventListener("click", toggleConnectKeyVisibility);
+document.querySelector("#copy-connect-key").addEventListener("click", async () => {
+  const key = document.querySelector("#connect-api-key").value;
+  if (!key) return toast("Paste a Meterkey key or create one first.");
+  await copyText(key);
+  toast("Meterkey key copied.");
+});
 document.querySelector("#connect-created-key").addEventListener("click", () => {
   closeSecret();
   openConnectDialog();
@@ -54,6 +62,9 @@ document.querySelector("#sign-out").addEventListener("click", async () => {
   state.connectionSecret = "";
   state.connectionModels = [];
   document.querySelector("#connect-api-key").value = "";
+  document.querySelector("#connect-api-key").type = "password";
+  document.querySelector("#toggle-connect-key").textContent = "Show";
+  document.querySelector("#connect-model-id").value = "";
   renderConnectSnippets();
   clearSession();
   showLogin();
@@ -140,6 +151,9 @@ function openConnectDialog() {
   if (state.connectionSecret && !document.querySelector("#connect-api-key").value) {
     document.querySelector("#connect-api-key").value = state.connectionSecret;
   }
+  if (state.connectionModels.length && !document.querySelector("#connect-model-id").value) {
+    document.querySelector("#connect-model-id").value = state.connectionModels[0];
+  }
   renderConnectSnippets();
   if (!dialog.open) dialog.showModal();
 }
@@ -166,34 +180,99 @@ function toggleConnectKeyVisibility() {
 function renderConnectSnippets() {
   const apiUrl = `${location.origin}/v1`;
   const mcpUrl = `${location.origin}/mcp`;
-  const token = document.querySelector("#connect-api-key")?.value || "cfsk_your_generated_key";
-  const model = state.connectionModels[0] || "your-allowed-model";
+  const model = document.querySelector("#connect-model-id")?.value.trim() || "your-allowed-model";
   document.querySelector("#connect-api-url").textContent = apiUrl;
   document.querySelector("#connect-mcp-url").textContent = mcpUrl;
 
   const client = document.querySelector("#connect-client").value;
   const appSnippets = {
-    env: `export OPENAI_BASE_URL='${apiUrl}'\nexport OPENAI_API_KEY='${token}'\n\n# Use these variables with any OpenAI-compatible client.`,
-    python: `from openai import OpenAI\n\nclient = OpenAI(\n    api_key="${token}",\n    base_url="${apiUrl}",\n)\n\nresponse = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(response.choices[0].message.content)`,
-    javascript: `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  apiKey: "${token}",\n  baseURL: "${apiUrl}",\n});\n\nconst response = await client.chat.completions.create({\n  model: "${model}",\n  messages: [{ role: "user", content: "Hello" }],\n});\nconsole.log(response.choices[0].message.content);`,
-    curl: `curl '${apiUrl}/chat/completions' \\\n  -H 'Authorization: Bearer ${token}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"Hello"}]}'`,
+    env: `export OPENAI_BASE_URL='${apiUrl}'\nread -s OPENAI_API_KEY\nexport OPENAI_API_KEY\n\n# Paste your Meterkey key at the prompt, then press Enter.`,
+    python: `import os\nfrom openai import OpenAI\n\nclient = OpenAI(\n    api_key=os.environ["OPENAI_API_KEY"],\n    base_url="${apiUrl}",\n)\n\nresponse = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(response.choices[0].message.content)`,
+    javascript: `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  apiKey: process.env.OPENAI_API_KEY,\n  baseURL: "${apiUrl}",\n});\n\nconst response = await client.chat.completions.create({\n  model: "${model}",\n  messages: [{ role: "user", content: "Hello" }],\n});\nconsole.log(response.choices[0].message.content);`,
+    curl: `curl '${apiUrl}/chat/completions' \\\n  -H "Authorization: Bearer $OPENAI_API_KEY" \\\n  -H 'Content-Type: application/json' \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"Hello"}]}'`,
+    opencode: JSON.stringify({
+      $schema: "https://opencode.ai/config.json",
+      model: `meterkey/${model}`,
+      providers: {
+        meterkey: {
+          name: "Meterkey",
+          env: ["METERKEY_API_KEY"],
+          package: "@opencode/ai/providers/openai-compatible",
+          settings: { baseURL: apiUrl },
+          models: { [model]: { name: `Meterkey ${model}` } },
+        },
+      },
+    }, null, 2),
+    cline: `In Cline settings choose OpenAI Compatible, then enter:\n\nBase URL: ${apiUrl}\nAPI Key: paste your Meterkey key\nModel ID: ${model}\n\nThis is for text-only Chat Completions.`,
   };
   document.querySelector("#connect-app-snippet").textContent = appSnippets[client] || appSnippets.env;
+  const appWarning = document.querySelector("#connect-app-warning");
+  const appTokenSetup = document.querySelector("#connect-app-token-setup");
+  appWarning.classList.toggle("hidden", !["opencode", "cline"].includes(client));
+  if (["opencode", "cline"].includes(client)) {
+    appWarning.textContent = "Coding-agent requests often include tools. Meterkey currently rejects tool/function requests, so this direct provider setup is for text-only calls. Use this client’s MCP option to call Meterkey as a separate chat_completion tool; the client’s own model remains separate.";
+  }
+  appTokenSetup.classList.toggle("hidden", !["python", "javascript", "curl", "opencode"].includes(client));
+  document.querySelector("#connect-app-env-snippet").textContent = client === "opencode"
+    ? "read -s METERKEY_API_KEY\nexport METERKEY_API_KEY\n\n# Paste your Meterkey key at the prompt, then press Enter."
+    : "read -s OPENAI_API_KEY\nexport OPENAI_API_KEY\n\n# Paste your Meterkey key at the prompt, then press Enter.";
+  document.querySelector("#connect-app-env-hint").textContent = client === "opencode"
+    ? "Run this in the shell that starts OpenCode. The key won’t echo while you paste it."
+    : "Run this in the shell that starts your client. The key won’t echo while you paste it.";
   document.querySelector("#connect-app-hint").textContent = state.connectionModels.length
     ? `The OpenAI key stays inside the Worker. This key allows ${state.connectionModels.join(", ")}.`
-    : "The OpenAI key stays inside the Worker. Replace the model with one allowed for this Meterkey key.";
+    : "The OpenAI key stays inside the Worker. Enter a model enabled for this Meterkey key.";
 
   const mcpClient = document.querySelector("#connect-mcp-client").value;
+  const mcpSetup = document.querySelector("#connect-mcp-setup");
+  const webLimitation = document.querySelector("#connect-mcp-web-limitation");
   const mcpTokenSetup = document.querySelector("#connect-mcp-token-setup");
   const mcpConfigCopy = document.querySelector("#connect-mcp-panel-copy");
-  if (mcpClient === "codex") {
+  webLimitation.classList.toggle("hidden", mcpClient !== "chatgpt_web");
+  mcpSetup.classList.toggle("hidden", mcpClient === "chatgpt_web");
+  if (mcpClient === "chatgpt_web") {
+    return;
+  } else if (mcpClient === "codex") {
     document.querySelector("#connect-mcp-snippet").textContent = `[mcp_servers.meterkey]\nurl = "${mcpUrl}"\nbearer_token_env_var = "METERKEY_API_KEY"`;
-    document.querySelector("#connect-mcp-env-snippet").textContent = `export METERKEY_API_KEY='${token}'`;
+    document.querySelector("#connect-mcp-env-snippet").textContent = "read -s METERKEY_API_KEY\nexport METERKEY_API_KEY\n\n# Paste your Meterkey key at the prompt, then press Enter.";
     mcpTokenSetup.classList.remove("hidden");
     document.querySelector("#connect-mcp-hint").textContent = "Codex gets Meterkey’s budgeted chat completion tool. Its own model selection stays separate.";
     mcpConfigCopy.textContent = "Copy Codex config";
+    document.querySelector("#connect-mcp-env-hint").textContent = "Run this in the shell that starts Codex; the token won’t echo while you paste it.";
+  } else if (mcpClient === "chatgpt_desktop") {
+    document.querySelector("#connect-mcp-snippet").textContent = `In ChatGPT desktop:\n1. Open Settings → MCP servers → Add server.\n2. Choose Streamable HTTP.\n3. Name: Meterkey\n4. Server URL: ${mcpUrl}\n5. Set Authorization to Bearer, then paste your Meterkey key.\n6. Save, then restart the app.`;
+    document.querySelector("#connect-mcp-env-snippet").textContent = "";
+    mcpTokenSetup.classList.add("hidden");
+    document.querySelector("#connect-mcp-hint").textContent = "The desktop app uses Meterkey as an MCP tool. ChatGPT’s selected model remains separate.";
+    mcpConfigCopy.textContent = "Copy setup steps";
+  } else if (mcpClient === "opencode") {
+    document.querySelector("#connect-mcp-snippet").textContent = JSON.stringify({
+      $schema: "https://opencode.ai/config.json",
+      mcp: {
+        servers: {
+          meterkey: {
+            type: "remote",
+            url: mcpUrl,
+            oauth: false,
+            headers: { Authorization: "Bearer {env:METERKEY_API_KEY}" },
+          },
+        },
+      },
+    }, null, 2);
+    document.querySelector("#connect-mcp-env-snippet").textContent = "read -s METERKEY_API_KEY\nexport METERKEY_API_KEY\n\n# Paste your Meterkey key at the prompt, then press Enter.";
+    mcpTokenSetup.classList.remove("hidden");
+    document.querySelector("#connect-mcp-hint").textContent = "Add this to your OpenCode config, then select the Meterkey tool in a session.";
+    mcpConfigCopy.textContent = "Copy OpenCode config";
+    document.querySelector("#connect-mcp-env-hint").textContent = "Run this in the shell that starts OpenCode; the token won’t echo while you paste it.";
+  } else if (mcpClient === "cline") {
+    document.querySelector("#connect-mcp-snippet").textContent = `# Set METERKEY_API_KEY in your shell first\ncline mcp add meterkey '${mcpUrl}' --transport http --header "Authorization: Bearer $METERKEY_API_KEY" --yes`;
+    document.querySelector("#connect-mcp-env-snippet").textContent = "read -s METERKEY_API_KEY\nexport METERKEY_API_KEY\n\n# Paste your Meterkey key at the prompt, then press Enter.";
+    mcpTokenSetup.classList.remove("hidden");
+    document.querySelector("#connect-mcp-hint").textContent = "Adds Meterkey as a remote Streamable HTTP tool server in Cline.";
+    mcpConfigCopy.textContent = "Copy Cline command";
+    document.querySelector("#connect-mcp-env-hint").textContent = "Run this in the shell where you will add the Cline server.";
   } else {
-    document.querySelector("#connect-mcp-snippet").textContent = `Transport: Streamable HTTP\nServer URL: ${mcpUrl}\nAuthorization header: Bearer ${token}\n\nSelect Streamable HTTP in your MCP client, then enter the server URL and authorization header.`;
+    document.querySelector("#connect-mcp-snippet").textContent = `Transport: Streamable HTTP\nServer URL: ${mcpUrl}\nAuthorization header: Bearer <paste your Meterkey key>\n\nSelect Streamable HTTP in your MCP client, then enter the server URL and authorization header.`;
     document.querySelector("#connect-mcp-env-snippet").textContent = "";
     mcpTokenSetup.classList.add("hidden");
     document.querySelector("#connect-mcp-hint").textContent = "For clients with separate fields, use the URL and bearer authorization shown above.";
@@ -378,6 +457,7 @@ async function saveKey(event) {
       state.connectionSecret = result.secret;
       state.connectionModels = result.key?.allowed_models || models;
       document.querySelector("#connect-api-key").value = result.secret;
+      document.querySelector("#connect-model-id").value = state.connectionModels[0] || "";
       document.querySelector("#connect-api-key").type = "password";
       document.querySelector("#toggle-connect-key").textContent = "Show";
       renderConnectSnippets();

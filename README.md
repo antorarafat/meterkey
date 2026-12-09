@@ -39,7 +39,9 @@ docker compose down
 
 Sign in to the dashboard with the configured Supabase Auth account and create a key. The full `cfsk_...` token is shown at creation; only its SHA-256 hash is stored. A newly created token remains in browser memory until refresh or sign-out so you can copy connection snippets. Existing keys cannot be recovered, so paste the token you saved.
 
-Use the dashboard’s **Connect** dialog to choose an OpenAI-compatible client or an MCP client. It fills in the Worker endpoints and copies setup snippets for environment variables, Python, JavaScript, cURL, Codex, or a generic Streamable HTTP MCP client.
+Use the dashboard’s **Connect** dialog to choose an OpenAI-compatible client or an MCP client. It includes setup guides for CLI/SDKs, Python, JavaScript, cURL, OpenCode, Cline, Codex, ChatGPT desktop, and other MCP clients. ChatGPT web is listed with its current requirements: custom MCP connections need a supported workspace and OAuth, which Meterkey does not yet provide.
+
+The gateway currently handles text-only Chat Completions. Direct model-provider requests that include tools or functions are rejected, so OpenCode and Cline coding-agent sessions are not fully supported in provider mode yet. Connect them through MCP to use Meterkey’s `chat_completion` tool; their own model remains separate. Codex also uses the Responses API as a model provider, while Meterkey currently exposes Chat Completions, so connect Codex through MCP as a tool.
 
 Use the generated key with an OpenAI-compatible client:
 
