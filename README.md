@@ -20,21 +20,6 @@ Meterkey is a Cloudflare Worker gateway for OpenAI Chat Completions and remote M
 
 The database migrations are in `supabase/migrations/` and are applied to the connected Supabase project. Set `APP_TIMEZONE=Asia/Dhaka` in `.dev.vars`; Dhaka time controls displayed calendar dates, expiry, and daily, Monday-start weekly, and monthly budget boundaries. Database timestamps remain stored as UTC instants. The tables have RLS enabled and no browser policies; the Worker accesses them using `SUPABASE_SECRET_KEY`.
 
-## Run temporarily with Docker
-
-Docker runs Wrangler’s local Worker runtime; the app stays structured for a later Cloudflare Workers deployment. `.dev.vars` is excluded from the image and mounted read-only into the development container.
-
-```sh
-METERKEY_PORT=8788 docker compose up --build -d
-docker compose logs -f meterkey
-```
-
-Open `http://localhost:8788`. The default port is `8787`; change `METERKEY_PORT` if it is already occupied. Stop the temporary server with:
-
-```sh
-docker compose down
-```
-
 ## Use a generated key
 
 Sign in to the dashboard with the configured Supabase Auth account and create a key. The full `cfsk_...` token is shown at creation; only its SHA-256 hash is stored. A newly created token remains in browser memory until refresh or sign-out so you can copy connection snippets. Existing keys cannot be recovered, so paste the token you saved.

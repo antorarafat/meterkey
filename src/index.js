@@ -74,6 +74,9 @@ async function routeAdmin(request, env, url) {
   if (url.pathname === "/api/admin/overview" && request.method === "GET") {
     return overview(env);
   }
+  if (url.pathname === "/api/admin/usage" && request.method === "GET") {
+    return usage(env, url);
+  }
   if (url.pathname === "/api/admin/models" && request.method === "GET") {
     return adminModels(env);
   }
@@ -733,6 +736,70 @@ async function overview(env) {
   });
 }
 
+async function usage(env, url) {
+  const timeZone = appTimeZone(env);
+  const today = dateInTimeZone(new Date(), timeZone);
+  const endDate = normalizeExpiry(url.searchParams.get("to")) || today;
+  const startDate = normalizeExpiry(url.searchParams.get("from")) || addCalendarDays(endDate, -29);
+  if (!startDate || !endDate || startDate > endDate) {
+    return json({ error: "Choose a valid date range with the start on or before the end." }, 400);
+  }
+
+  const keyId = url.searchParams.get("key_id") || "";
+  if (keyId && !/^[0-9a-f-]{36}$/i.test(keyId)) return json({ error: "Choose a valid API key filter." }, 400);
+  const model = String(url.searchParams.get("model") || "").trim();
+  if (model.length > 120) return json({ error: "Model filter is too long." }, 400);
+
+  const afterEndDate = addCalendarDays(endDate, 1);
+  const startAt = dateAtMidnight(startDate, timeZone);
+  const endAt = dateAtMidnight(afterEndDate, timeZone);
+  const params = new URLSearchParams({
+    select: "id,key_id,model,input_tokens,output_tokens,cached_input_tokens,cost_usd,created_at",
+    and: `(created_at.gte.${startAt},created_at.lt.${endAt})`,
+    order: "created_at.desc",
+    limit: "1000",
+  });
+  if (keyId) params.set("key_id", `eq.${keyId}`);
+  if (model) params.set("model", `eq.${model}`);
+
+  const result = await databaseFetch(env, `gateway_usage_events?${params}`);
+  if (!result.ok) return json({ error: "Could not load usage for these filters." }, 503);
+  const events = await result.json();
+  const daily = new Map();
+  let costUsd = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  for (const event of events) {
+    const day = dateInTimeZone(new Date(event.created_at), timeZone);
+    const current = daily.get(day) || { day, requests: 0, cost_usd: 0, tokens: 0 };
+    const cost = Number(event.cost_usd);
+    const input = Number(event.input_tokens);
+    const output = Number(event.output_tokens);
+    current.requests += 1;
+    current.cost_usd += cost;
+    current.tokens += input + output;
+    costUsd += cost;
+    inputTokens += input;
+    outputTokens += output;
+    daily.set(day, current);
+  }
+
+  return json({
+    events,
+    daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
+    summary: {
+      requests: events.length,
+      cost_usd: costUsd,
+      input_tokens: inputTokens,
+      output_tokens: outputTokens,
+      tokens: inputTokens + outputTokens,
+      from: startDate,
+      to: endDate,
+    },
+    event_limit: 1000,
+  });
+}
+
 async function adminModels(env) {
   const [ratesResult, responseResult] = await Promise.allSettled([
     getRates(env),
@@ -795,6 +862,16 @@ function dateInTimeZone(date, timeZone) {
   }).formatToParts(date);
   const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
   return `${values.year}-${values.month}-${values.day}`;
+}
+
+function addCalendarDays(isoDate, days) {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+function dateAtMidnight(isoDate, timeZone) {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  return zonedMidnightISO(year, month - 1, day, timeZone);
 }
 
 function periodStartISO(period, now, timeZone) {

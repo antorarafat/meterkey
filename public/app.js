@@ -15,6 +15,7 @@ const state = { keys: [], events: [], daily: [], models: [], modelsLoading: fals
 let modelsRequest = Promise.resolve();
 let connectionModelTimer;
 let connectionModelLookup = 0;
+let usageRequestVersion = 0;
 const loginView = document.querySelector("#login-view");
 const dashboardView = document.querySelector("#dashboard-view");
 const keyDialog = document.querySelector("#key-dialog");
@@ -57,6 +58,11 @@ document.querySelector("#connect-created-key").addEventListener("click", () => {
   openConnectDialog();
 });
 document.querySelector("#refresh-models").addEventListener("click", refreshModels);
+document.querySelector("#usage-from").addEventListener("change", loadUsage);
+document.querySelector("#usage-to").addEventListener("change", loadUsage);
+document.querySelector("#usage-key").addEventListener("change", loadUsage);
+document.querySelector("#usage-model").addEventListener("change", loadUsage);
+document.querySelector("#usage-reset").addEventListener("click", resetUsageFilters);
 document.querySelector("#load-key-models").addEventListener("click", loadKeyModels);
 document.querySelector("input[name=budget_unlimited]").addEventListener("change", updateBudgetFields);
 document.querySelector("#model-search").addEventListener("input", filterModelOptions);
@@ -133,6 +139,7 @@ async function boot() {
 async function enterDashboard(email) {
   await timezoneReady;
   session.email = email;
+  setDefaultUsageDates();
   loginView.classList.add("hidden");
   dashboardView.classList.remove("hidden");
   await refreshDashboard();
@@ -152,8 +159,10 @@ async function refreshDashboard() {
     state.daily = overview.daily || [];
     state.summary = overview.summary || {};
     state.modelLoadError = modelResult.status === "rejected";
+    renderUsageFilters();
     renderConnectSnippets();
     renderDashboard();
+    await loadUsage();
     if (modelResult.status === "rejected") toast(modelResult.reason.message || "Could not load available models.");
   } catch (error) {
     toast(error.message || "Could not load gateway data.");
@@ -162,16 +171,90 @@ async function refreshDashboard() {
 
 function renderDashboard() {
   const summary = state.summary;
-  document.querySelector("#stat-spend").textContent = money(summary.total_spent_usd, true);
+  document.querySelector("#stat-spend").textContent = money(summary.cost_usd, true);
   document.querySelector("#stat-active").textContent = number(summary.active_keys);
   document.querySelector("#stat-total-keys").textContent = `${number(summary.total_keys)} ${summary.total_keys === 1 ? "key" : "keys"} created`;
-  document.querySelector("#stat-requests").textContent = number(summary.requests_30d);
-  document.querySelector("#stat-tokens").textContent = compactNumber(summary.tokens_30d);
+  document.querySelector("#stat-requests").textContent = number(summary.requests);
+  document.querySelector("#stat-tokens").textContent = compactNumber(summary.tokens);
+  const rangeLabel = usageRangeLabel();
+  document.querySelector("#stat-requests-note").textContent = `${rangeLabel} · latest 1,000 tracked`;
+  document.querySelector("#stat-tokens-note").textContent = `Input + output · ${rangeLabel.toLowerCase()}`;
   document.querySelector("#key-count").textContent = number(state.keys.length);
   renderKeys();
   renderActivity();
   renderChart();
   renderAvailableModels();
+}
+
+function setDefaultUsageDates() {
+  const today = dateInTimeZone(new Date(), appTimeZone);
+  const from = addCalendarDays(today, -29);
+  document.querySelector("#usage-from").value = from;
+  document.querySelector("#usage-to").value = today;
+}
+
+function resetUsageFilters() {
+  setDefaultUsageDates();
+  document.querySelector("#usage-key").value = "";
+  document.querySelector("#usage-model").value = "";
+  loadUsage();
+}
+
+function renderUsageFilters() {
+  const keySelect = document.querySelector("#usage-key");
+  const modelSelect = document.querySelector("#usage-model");
+  const selectedKey = keySelect.value;
+  const selectedModel = modelSelect.value;
+  keySelect.innerHTML = `<option value="">All keys</option>${state.keys.map((key) => `<option value="${escapeHtml(key.id)}">${escapeHtml(key.name)}${key.status === "archived" ? " (archived)" : ""}</option>`).join("")}`;
+  const allowedModels = state.keys.flatMap((key) => Array.isArray(key.allowed_models) ? key.allowed_models : []);
+  const eventModels = state.events.map((event) => event.model);
+  const modelNames = [...new Set([...state.models.map((model) => model.model), ...allowedModels, ...eventModels].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  modelSelect.innerHTML = `<option value="">All models</option>${modelNames.map((model) => `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`).join("")}`;
+  if ([...keySelect.options].some((option) => option.value === selectedKey)) keySelect.value = selectedKey;
+  if ([...modelSelect.options].some((option) => option.value === selectedModel)) modelSelect.value = selectedModel;
+}
+
+function usageRangeLabel() {
+  const from = document.querySelector("#usage-from").value;
+  const to = document.querySelector("#usage-to").value;
+  if (!from || !to) return "selected range";
+  const today = dateInTimeZone(new Date(), appTimeZone);
+  return to === today && from === addCalendarDays(today, -29) ? "Last 30 days" : `${from} to ${to}`;
+}
+
+async function loadUsage() {
+  const from = document.querySelector("#usage-from").value;
+  const to = document.querySelector("#usage-to").value;
+  if (!from || !to) return;
+  if (from > to) {
+    document.querySelector("#usage-filter-status").textContent = "The start date must be on or before the end date.";
+    return;
+  }
+  const version = ++usageRequestVersion;
+  const status = document.querySelector("#usage-filter-status");
+  status.textContent = "Loading matching usage…";
+  const params = new URLSearchParams({ from, to });
+  const keyId = document.querySelector("#usage-key").value;
+  const model = document.querySelector("#usage-model").value;
+  if (keyId) params.set("key_id", keyId);
+  if (model) params.set("model", model);
+  try {
+    const result = await request(`/api/admin/usage?${params}`);
+    if (version !== usageRequestVersion) return;
+    state.events = result.events || [];
+    state.daily = result.daily || [];
+    state.summary = { ...state.summary, ...(result.summary || {}) };
+    renderDashboard();
+    const count = state.events.length;
+    status.textContent = count >= 1000
+      ? "Showing the latest 1,000 matching requests. Narrow the filters for a smaller range."
+      : `${number(count)} tracked ${count === 1 ? "request" : "requests"} · Dhaka time`;
+  } catch (error) {
+    if (version !== usageRequestVersion) return;
+    status.textContent = error.message || "Could not load usage for these filters.";
+    toast(error.message || "Could not load filtered usage.");
+  } finally {
+  }
 }
 
 function openConnectDialog() {
@@ -404,6 +487,10 @@ function renderActivity() {
   const empty = document.querySelector("#activity-empty");
   const table = document.querySelector(".activity-table");
   const latest = state.events.slice(0, 40);
+  const count = state.events.length;
+  document.querySelector("#ledger-caption").textContent = count >= 1000
+    ? "Latest 1,000 matching requests · prompts and responses are never stored"
+    : `${number(count)} matching requests · prompts and responses are never stored`;
   empty.classList.toggle("hidden", latest.length > 0);
   table.classList.toggle("hidden", latest.length === 0);
   const keys = new Map(state.keys.map((key) => [key.id, key.name]));
@@ -418,20 +505,26 @@ function renderActivity() {
 }
 
 function renderChart() {
-  const [year, month, day] = dateInTimeZone(new Date(), appTimeZone).split("-").map(Number);
-  const days = [];
-  for (let i = 13; i >= 0; i -= 1) {
-    const date = new Date(Date.UTC(year, month - 1, day - i));
-    days.push(date.toISOString().slice(0, 10));
+  const from = document.querySelector("#usage-from").value;
+  const to = document.querySelector("#usage-to").value;
+  if (!from || !to || from > to) return;
+  const startMs = Date.parse(`${from}T00:00:00Z`);
+  const endMs = Date.parse(`${to}T00:00:00Z`);
+  const spanDays = Math.floor((endMs - startMs) / 86_400_000) + 1;
+  const bucketCount = Math.min(30, spanDays);
+  const totals = new Array(bucketCount).fill(0);
+  for (const item of state.daily) {
+    const itemMs = Date.parse(`${item.day}T00:00:00Z`);
+    const index = Math.min(bucketCount - 1, Math.floor((itemMs - startMs) / (spanDays * 86_400_000) * bucketCount));
+    if (index >= 0) totals[index] += Number(item.cost_usd || 0);
   }
-  const totals = new Map(state.daily.map((item) => [item.day, Number(item.cost_usd || 0)]));
-  const max = Math.max(0, ...days.map((day) => totals.get(day) || 0));
-  let total = 0;
-  document.querySelector("#usage-chart").innerHTML = days.map((day) => {
-    const value = totals.get(day) || 0;
-    total += value;
+  const max = Math.max(0, ...totals);
+  const total = totals.reduce((sum, amount) => sum + amount, 0);
+  document.querySelector("#chart-title").textContent = `Spend · ${usageRangeLabel()}`;
+  document.querySelector("#chart-axis").innerHTML = `<span>${escapeHtml(from)}</span><span>${escapeHtml(to)}</span>`;
+  document.querySelector("#usage-chart").innerHTML = totals.map((value, index) => {
     const height = max > 0 ? Math.max(3, value / max * 100) : 3;
-    return `<div class="chart-column" title="${day}: ${money(value, true)}"><div class="chart-bar" style="height:${height}%"></div></div>`;
+    return `<div class="chart-column" title="Period ${index + 1}: ${money(value, true)}"><div class="chart-bar" style="height:${height}%"></div></div>`;
   }).join("");
   document.querySelector("#chart-total").textContent = money(total, true);
 }
@@ -519,6 +612,7 @@ async function refreshModels() {
   try {
     await loadModels();
     renderAvailableModels();
+    renderUsageFilters();
     toast(`Loaded ${state.models.length} models from OpenAI.`);
   } catch (error) {
     state.modelLoadError = true;
@@ -725,6 +819,11 @@ function dateInTimeZone(date, timeZone) {
   }).formatToParts(date);
   const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
   return `${values.year}-${values.month}-${values.day}`;
+}
+
+function addCalendarDays(isoDate, days) {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }
 
 function periodStartISO(period, now, timeZone) {

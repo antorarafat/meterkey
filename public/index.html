@@ -37,11 +37,22 @@
         </div>
       </header>
 
+      <section class="panel usage-filters" aria-label="Filter usage">
+        <div class="usage-filter-fields">
+          <label>Date from<input id="usage-from" type="date" /></label>
+          <label>Date to<input id="usage-to" type="date" /></label>
+          <label>API key<select id="usage-key"><option value="">All keys</option></select></label>
+          <label>Model<select id="usage-model"><option value="">All models</option></select></label>
+          <button id="usage-reset" class="button ghost small" type="button">Last 30 days</button>
+        </div>
+        <div id="usage-filter-status" class="usage-filter-status" aria-live="polite">Showing the last 30 days in Dhaka time.</div>
+      </section>
+
       <section class="stat-grid" aria-label="Usage summary">
         <article class="stat-card accent-card">
           <div class="stat-label">ESTIMATED SPEND</div>
           <div id="stat-spend" class="stat-value">$0.00</div>
-          <div class="stat-note">Tracked across all keys</div>
+          <div class="stat-note">Based on the selected filters</div>
         </article>
         <article class="stat-card">
           <div class="stat-label">ACTIVE KEYS</div>
@@ -51,23 +62,23 @@
         <article class="stat-card">
           <div class="stat-label">REQUESTS</div>
           <div id="stat-requests" class="stat-value">0</div>
-          <div class="stat-note">Last 30 days · latest 1,000 tracked</div>
+          <div id="stat-requests-note" class="stat-note">Last 30 days · latest 1,000 tracked</div>
         </article>
         <article class="stat-card">
           <div class="stat-label">TOKENS</div>
           <div id="stat-tokens" class="stat-value">0</div>
-          <div class="stat-note">Input + output · last 30 days</div>
+          <div id="stat-tokens-note" class="stat-note">Input + output · last 30 days</div>
         </article>
       </section>
 
       <section class="content-grid">
         <article class="panel usage-panel">
           <div class="panel-heading">
-            <div><div class="eyebrow">SPEND PULSE</div><h2>Last 14 days</h2></div>
+            <div><div class="eyebrow">SPEND PULSE</div><h2 id="chart-title">Daily spend</h2></div>
             <span id="chart-total" class="chart-total">$0.00</span>
           </div>
           <div id="usage-chart" class="usage-chart" aria-label="Daily estimated spend chart"></div>
-          <div class="chart-axis"><span>14 days ago</span><span>Today</span></div>
+          <div id="chart-axis" class="chart-axis"><span>14 days ago</span><span>Today</span></div>
         </article>
       </section>
 
@@ -106,8 +117,8 @@
 
       <section class="panel activity-panel">
         <div class="panel-heading">
-          <div><div class="eyebrow">LIVE LEDGER</div><h2>Recent requests</h2></div>
-          <span class="ledger-caption">Prompts and responses are never stored</span>
+          <div><div class="eyebrow">LIVE LEDGER</div><h2>Usage activity</h2></div>
+          <span id="ledger-caption" class="ledger-caption">Prompts and responses are never stored</span>
         </div>
         <div class="table-wrap">
           <table class="activity-table">
