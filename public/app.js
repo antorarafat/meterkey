@@ -16,6 +16,8 @@ let modelsRequest = Promise.resolve();
 let connectionModelTimer;
 let connectionModelLookup = 0;
 let usageRequestVersion = 0;
+let dashboardRefreshTask = null;
+let dashboardRefreshTimer = null;
 const loginView = document.querySelector("#login-view");
 const dashboardView = document.querySelector("#dashboard-view");
 const keyDialog = document.querySelector("#key-dialog");
@@ -62,6 +64,11 @@ document.querySelector("#usage-to").addEventListener("change", loadUsage);
 document.querySelector("#usage-key").addEventListener("change", loadUsage);
 document.querySelector("#usage-model").addEventListener("change", loadUsage);
 document.querySelector("#usage-reset").addEventListener("click", resetUsageFilters);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && !dashboardView.classList.contains("hidden")) {
+    refreshDashboard({ loadAvailableModels: false, quiet: true });
+  }
+});
 document.querySelector("#load-key-models").addEventListener("click", loadKeyModels);
 document.querySelector("input[name=budget_unlimited]").addEventListener("change", updateBudgetFields);
 document.querySelector("#model-search").addEventListener("input", filterModelOptions);
@@ -142,29 +149,42 @@ async function enterDashboard(email) {
   loginView.classList.add("hidden");
   dashboardView.classList.remove("hidden");
   await refreshDashboard();
+  if (!dashboardRefreshTimer) {
+    dashboardRefreshTimer = setInterval(() => {
+      if (document.visibilityState === "visible" && !dashboardView.classList.contains("hidden")) {
+        refreshDashboard({ loadAvailableModels: false, quiet: true });
+      }
+    }, 30_000);
+  }
 }
 
-async function refreshDashboard() {
+function refreshDashboard({ loadAvailableModels = true, quiet = false } = {}) {
+  if (dashboardRefreshTask) return dashboardRefreshTask;
+  dashboardRefreshTask = updateDashboard(loadAvailableModels, quiet).finally(() => {
+    dashboardRefreshTask = null;
+  });
+  return dashboardRefreshTask;
+}
+
+async function updateDashboard(loadAvailableModels, quiet) {
   try {
-    const modelRequest = loadModels();
-    const [overviewResult, modelResult] = await Promise.allSettled([
-      request("/api/admin/overview"),
-      modelRequest,
-    ]);
+    const pending = [request("/api/admin/overview")];
+    if (loadAvailableModels) pending.push(loadModels());
+    const [overviewResult, modelResult] = await Promise.allSettled(pending);
     if (overviewResult.status === "rejected") throw overviewResult.reason;
     const overview = overviewResult.value;
     state.keys = overview.keys || [];
     state.events = overview.events || [];
     state.daily = overview.daily || [];
     state.summary = overview.summary || {};
-    state.modelLoadError = modelResult.status === "rejected";
+    if (modelResult) state.modelLoadError = modelResult.status === "rejected";
     renderUsageFilters();
     renderConnectSnippets();
     renderDashboard();
-    await loadUsage();
-    if (modelResult.status === "rejected") toast(modelResult.reason.message || "Could not load available models.");
+    await loadUsage({ quiet });
+    if (modelResult?.status === "rejected" && !quiet) toast(modelResult.reason.message || "Could not load available models.");
   } catch (error) {
-    toast(error.message || "Could not load gateway data.");
+    if (!quiet) toast(error.message || "Could not load gateway data.");
   }
 }
 
@@ -220,7 +240,7 @@ function usageRangeLabel() {
   return to === today && from === addCalendarDays(today, -29) ? "Last 30 days" : `${from} to ${to}`;
 }
 
-async function loadUsage() {
+async function loadUsage({ quiet = false } = {}) {
   const from = document.querySelector("#usage-from").value;
   const to = document.querySelector("#usage-to").value;
   if (!from || !to) return;
@@ -230,7 +250,7 @@ async function loadUsage() {
   }
   const version = ++usageRequestVersion;
   const status = document.querySelector("#usage-filter-status");
-  status.textContent = "Loading matching usage…";
+  if (!quiet) status.textContent = "Loading matching usage…";
   const params = new URLSearchParams({ from, to });
   const keyId = document.querySelector("#usage-key").value;
   const model = document.querySelector("#usage-model").value;
@@ -245,12 +265,12 @@ async function loadUsage() {
     renderDashboard();
     const count = state.events.length;
     status.textContent = count >= 1000
-      ? "Showing the latest 1,000 matching requests. Narrow the filters for a smaller range."
-      : `${number(count)} tracked ${count === 1 ? "request" : "requests"} · Dhaka time`;
+      ? "Showing the latest 1,000 matching requests. Narrow the filters for a smaller range. · refreshes every 30 sec"
+      : `${number(count)} tracked ${count === 1 ? "request" : "requests"} · Dhaka time · refreshes every 30 sec`;
   } catch (error) {
     if (version !== usageRequestVersion) return;
     status.textContent = error.message || "Could not load usage for these filters.";
-    toast(error.message || "Could not load filtered usage.");
+    if (!quiet) toast(error.message || "Could not load filtered usage.");
   } finally {
   }
 }
