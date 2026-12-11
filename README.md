@@ -103,6 +103,7 @@ Wrangler uploads the values as Worker secrets. For later rotations, use `npx wra
 - A key can have a daily, weekly (Dhaka Monday start), or monthly (Dhaka calendar month) budget, or no budget cap. An optional expiry date is enforced using the Dhaka calendar date. Pausing blocks requests immediately; archiving is permanent.
 - The Worker reserves an upper-bound estimate before forwarding a request, then records the usage returned by OpenAI. Streaming requests ask OpenAI to include usage in the final stream event.
 - The dashboard stores model, token counts, request ID, timestamp, and estimated cost. It does not store prompts or completions.
+- Dashboard request, token, and spend totals include all matching usage events; the activity ledger displays only the latest 1,000 matches.
 - Prices are seeded from the standard-rate table at [OpenAI API pricing](https://developers.openai.com/api/docs/pricing). Rates can change, and office pricing may differ; dashboard spend is an estimate, not the office billing ledger. Update `gateway_model_rates` when rates change.
 - The dashboard lists models returned by OpenAI for the configured key. Models without a Meterkey price are visible but cannot be allowed on a key until their current standard rates are added to Supabase. `GET /v1/models` returns only models allowed for that Meterkey token.
 

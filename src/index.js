@@ -789,33 +789,37 @@ async function overview(env) {
     order: "created_at.desc",
     limit: "1000",
   });
-  const [keysResponse, eventsResponse] = await Promise.all([
+  const [keysResponse, eventsResponse, dailyRows] = await Promise.all([
     databaseFetch(env, `gateway_keys?${keyParams}`),
     databaseFetch(env, `gateway_usage_events?${eventParams}`),
+    getUsageDailyTotals(env, {
+      p_start_at: since,
+      p_end_at: now.toISOString(),
+      p_timezone: appTimeZone(env),
+      p_key_id: null,
+      p_model: null,
+    }),
   ]);
-  if (!keysResponse.ok || !eventsResponse.ok) return json({ error: "Could not load usage data." }, 503);
+  if (!keysResponse.ok || !eventsResponse.ok || !dailyRows) return json({ error: "Could not load usage data." }, 503);
   const keys = await keysResponse.json();
   const events = await eventsResponse.json();
-  const daily = new Map();
-  for (const event of events) {
-    const day = dateInTimeZone(new Date(event.created_at), appTimeZone(env));
-    const current = daily.get(day) || { day, requests: 0, cost_usd: 0, tokens: 0 };
-    current.requests += 1;
-    current.cost_usd += Number(event.cost_usd);
-    current.tokens += Number(event.input_tokens) + Number(event.output_tokens);
-    daily.set(day, current);
-  }
+  const totals = summarizeDailyUsage(dailyRows);
   return json({
     keys,
     events,
-    daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
+    daily: totals.daily,
     summary: {
       total_keys: keys.length,
       active_keys: keys.filter((key) => key.status === "active").length,
       total_spent_usd: keys.reduce((sum, key) => sum + Number(key.spent_usd), 0),
       total_budget_usd: keys.reduce((sum, key) => sum + Number(key.budget_usd), 0),
-      requests_30d: events.length,
-      tokens_30d: events.reduce((sum, event) => sum + Number(event.input_tokens) + Number(event.output_tokens), 0),
+      requests: totals.requests,
+      requests_30d: totals.requests,
+      cost_usd: totals.cost_usd,
+      input_tokens: totals.input_tokens,
+      output_tokens: totals.output_tokens,
+      tokens: totals.tokens,
+      tokens_30d: totals.tokens,
     },
     event_limit: 1000,
     pricing_source: "https://developers.openai.com/api/docs/pricing",
@@ -848,42 +852,60 @@ async function usage(env, url) {
   if (keyId) params.set("key_id", `eq.${keyId}`);
   if (model) params.set("model", `eq.${model}`);
 
-  const result = await databaseFetch(env, `gateway_usage_events?${params}`);
-  if (!result.ok) return json({ error: "Could not load usage for these filters." }, 503);
+  const [result, dailyRows] = await Promise.all([
+    databaseFetch(env, `gateway_usage_events?${params}`),
+    getUsageDailyTotals(env, {
+      p_start_at: startAt,
+      p_end_at: endAt,
+      p_timezone: timeZone,
+      p_key_id: keyId || null,
+      p_model: model || null,
+    }),
+  ]);
+  if (!result.ok || !dailyRows) return json({ error: "Could not load usage for these filters." }, 503);
   const events = await result.json();
-  const daily = new Map();
-  let costUsd = 0;
-  let inputTokens = 0;
-  let outputTokens = 0;
-  for (const event of events) {
-    const day = dateInTimeZone(new Date(event.created_at), timeZone);
-    const current = daily.get(day) || { day, requests: 0, cost_usd: 0, tokens: 0 };
-    const cost = Number(event.cost_usd);
-    const input = Number(event.input_tokens);
-    const output = Number(event.output_tokens);
-    current.requests += 1;
-    current.cost_usd += cost;
-    current.tokens += input + output;
-    costUsd += cost;
-    inputTokens += input;
-    outputTokens += output;
-    daily.set(day, current);
-  }
+  const totals = summarizeDailyUsage(dailyRows);
 
   return json({
     events,
-    daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
+    daily: totals.daily,
     summary: {
-      requests: events.length,
-      cost_usd: costUsd,
-      input_tokens: inputTokens,
-      output_tokens: outputTokens,
-      tokens: inputTokens + outputTokens,
+      requests: totals.requests,
+      cost_usd: totals.cost_usd,
+      input_tokens: totals.input_tokens,
+      output_tokens: totals.output_tokens,
+      tokens: totals.tokens,
       from: startDate,
       to: endDate,
     },
     event_limit: 1000,
   });
+}
+
+async function getUsageDailyTotals(env, args) {
+  const response = await databaseFetch(env, "rpc/gateway_usage_daily_totals", {
+    method: "POST",
+    body: JSON.stringify(args),
+  });
+  if (!response.ok) return null;
+  return response.json().catch(() => null);
+}
+
+function summarizeDailyUsage(rows) {
+  const totals = { daily: [], requests: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0, tokens: 0 };
+  for (const row of rows) {
+    const requests = Number(row.request_count);
+    const input = Number(row.input_tokens);
+    const output = Number(row.output_tokens);
+    const cost = Number(row.cost_usd);
+    totals.daily.push({ day: row.day, requests, cost_usd: cost, tokens: input + output });
+    totals.requests += requests;
+    totals.cost_usd += cost;
+    totals.input_tokens += input;
+    totals.output_tokens += output;
+  }
+  totals.tokens = totals.input_tokens + totals.output_tokens;
+  return totals;
 }
 
 async function adminModels(env) {

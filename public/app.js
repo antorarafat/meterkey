@@ -196,7 +196,7 @@ function renderDashboard() {
   document.querySelector("#stat-requests").textContent = number(summary.requests);
   document.querySelector("#stat-tokens").textContent = compactNumber(summary.tokens);
   const rangeLabel = usageRangeLabel();
-  document.querySelector("#stat-requests-note").textContent = `${rangeLabel} · latest 1,000 tracked`;
+  document.querySelector("#stat-requests-note").textContent = `${rangeLabel} · all tracked requests`;
   document.querySelector("#stat-tokens-note").textContent = `Input + output · ${rangeLabel.toLowerCase()}`;
   document.querySelector("#key-count").textContent = number(state.keys.length);
   renderKeys();
@@ -265,7 +265,7 @@ async function loadUsage({ quiet = false } = {}) {
     renderDashboard();
     const count = state.events.length;
     status.textContent = count >= 1000
-      ? "Showing the latest 1,000 matching requests. Narrow the filters for a smaller range. · refreshes every 30 sec"
+      ? "Activity list limited to latest 1,000 matches; totals include all matching requests. · refreshes every 30 sec"
       : `${number(count)} tracked ${count === 1 ? "request" : "requests"} · Dhaka time · refreshes every 30 sec`;
   } catch (error) {
     if (version !== usageRequestVersion) return;
