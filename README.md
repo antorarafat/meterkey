@@ -96,9 +96,10 @@ Wrangler uploads the values as Worker secrets. For later rotations, use `npx wra
 
 ## Scope and accounting
 
-- Supported endpoints: `POST /v1/chat/completions`, `GET /v1/models`, `GET /v1/models/{model}`, and `POST /mcp`.
+- Supported endpoints: `POST /v1/responses`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /v1/models/{model}`, and `POST /mcp`.
 - Requests are text-only. Tool calls, images, audio, other OpenAI APIs, and non-standard service tiers are rejected until their costs are accounted for.
-- If a client omits `max_completion_tokens`, the Worker sets it to 1,024; it caps larger requests at 4,096 tokens so it can reserve budget before sending the request.
+- The Worker caps generated output at 8,192 tokens per request so it can reserve budget before forwarding the request. Chat Completions defaults to 1,024 output tokens when omitted; Responses defaults to 8,192.
+- Responses request bodies can be up to 4 MiB. Chat Completions and MCP request bodies remain capped at 1 MiB.
 - A key can have a daily, weekly (Dhaka Monday start), or monthly (Dhaka calendar month) budget, or no budget cap. An optional expiry date is enforced using the Dhaka calendar date. Pausing blocks requests immediately; archiving is permanent.
 - The Worker reserves an upper-bound estimate before forwarding a request, then records the usage returned by OpenAI. Streaming requests ask OpenAI to include usage in the final stream event.
 - The dashboard stores model, token counts, request ID, timestamp, and estimated cost. It does not store prompts or completions.

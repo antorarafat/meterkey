@@ -1,6 +1,7 @@
 const KEY_PREFIX_LENGTH = 14;
 const MAX_REQUEST_BYTES = 1024 * 1024;
-const MAX_OUTPUT_TOKENS = 4096;
+const MAX_RESPONSES_REQUEST_BYTES = 4 * 1024 * 1024;
+const MAX_OUTPUT_TOKENS = 8192;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const KEY_COLUMNS = "id,name,key_prefix,status,budget_usd,budget_period,period_spent_usd,period_reserved_usd,budget_period_started_at,expires_on,spent_usd,reserved_usd,allowed_models,created_at,updated_at,last_used_at";
@@ -493,7 +494,7 @@ async function proxyResponses(request, env, ctx) {
   const keyResult = await authenticateGatewayKey(request, env);
   if (keyResult.error) return openAIError(keyResult.error, keyResult.status, "invalid_api_key");
   const key = keyResult.row;
-  const raw = await readBodyCapped(request, MAX_REQUEST_BYTES);
+  const raw = await readBodyCapped(request, MAX_RESPONSES_REQUEST_BYTES);
   if (raw.error) return openAIError(raw.error, raw.status, "invalid_request_error");
 
   let body;
