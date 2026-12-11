@@ -724,7 +724,7 @@ async function updateKey(request, env, id) {
     const budget = body.value.budget_usd === null ? null : Number(body.value.budget_usd);
     const periodChanged = body.value.budget_period !== undefined && body.value.budget_period !== current.budget_period;
     const currentStart = periodStartISO(current.budget_period, new Date(), appTimeZone(env));
-    const currentPeriodIsFresh = current.budget_period_started_at === currentStart;
+    const currentPeriodIsFresh = sameInstant(current.budget_period_started_at, currentStart);
     const minimum = periodChanged
       ? Number(current.reserved_usd || 0)
       : currentPeriodIsFresh
@@ -971,6 +971,12 @@ function periodStartISO(period, now, timeZone) {
     startDay = 1;
   }
   return zonedMidnightISO(year, monthIndex, startDay, timeZone);
+}
+
+function sameInstant(left, right) {
+  const leftMs = Date.parse(left);
+  const rightMs = Date.parse(right);
+  return Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs === rightMs;
 }
 
 function zonedMidnightISO(year, monthIndex, day, timeZone) {

@@ -473,7 +473,7 @@ function renderKeys() {
     return;
   }
   body.innerHTML = all.map((key) => {
-    const periodIsCurrent = key.budget_period_started_at === periodStartISO(key.budget_period, new Date(), appTimeZone);
+    const periodIsCurrent = sameInstant(key.budget_period_started_at, periodStartISO(key.budget_period, new Date(), appTimeZone));
     const spent = periodIsCurrent ? Number(key.period_spent_usd || 0) : 0;
     const reserved = periodIsCurrent ? Number(key.period_reserved_usd || 0) : 0;
     const budget = key.budget_usd === null ? null : Number(key.budget_usd);
@@ -826,6 +826,12 @@ function periodStartISO(period, now, timeZone) {
     startDay = 1;
   }
   return zonedMidnightISO(year, monthIndex, startDay, timeZone);
+}
+
+function sameInstant(left, right) {
+  const leftMs = Date.parse(left);
+  const rightMs = Date.parse(right);
+  return Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs === rightMs;
 }
 
 function zonedMidnightISO(year, monthIndex, day, timeZone) {
